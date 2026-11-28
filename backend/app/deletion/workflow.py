@@ -2,7 +2,8 @@
 
 Rules enforced here (not just in the UI):
   * Deleting every copy in a group is allowed (sometimes nobody wants any of them); the UI asks first.
-  * Only the owner of a file (or anyone, for files outside a user folder) can approve its deletion.
+  * Only the owner of a file (or anyone, for files outside a user folder) can approve its deletion; marking
+    your own (or an unassigned) file approves it at the same time, so it goes straight to quarantine.
   * Nothing is ever deleted outright: approval moves files to quarantine; purge is a later, separate step.
 """
 from __future__ import annotations
@@ -151,6 +152,13 @@ def mark(session: Session, user: User, group_id: int, decisions: list[tuple[int,
         g = session.get(DupGroup, gid)
         if g:
             refresh_group_status(session, g)
+    # Your own (and unassigned) files need no second step: approve them now.
+    own = [
+        d.id for d in created
+        if d.action == "delete" and d.state == "marked" and item_owner_id(_item(session, d.item_id)) in (None, user.id)
+    ]
+    if own:
+        approve(session, user, own)
     return created
 
 

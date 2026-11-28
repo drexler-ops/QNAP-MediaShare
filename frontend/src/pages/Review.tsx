@@ -203,14 +203,15 @@ export default function Review({ me }: { me: Me }) {
       return res;
     },
     onSuccess: (res, archiveId) => {
-      const deleting = res.members.filter((m) => m.decision?.action === "delete" && m.decision.state === "marked");
-      const others = [...new Set(deleting.filter((m) => m.owner_id !== null && m.owner_id !== me.id).map((m) => m.owner))];
-      const mine = deleting.filter((m) => m.owner_id === null || m.owner_id === me.id).length;
-      if (deleting.length) {
+      // Your own (and unassigned) copies go straight to quarantine; other people's wait for them.
+      const waiting = res.members.filter((m) => m.decision?.action === "delete" && m.decision.state === "marked");
+      const moved = res.members.filter((m) => m.decision?.action === "delete" && m.decision.state === "quarantined" && m.decision.marked_by === me.name);
+      const others = [...new Set(waiting.map((m) => m.owner))];
+      if (waiting.length || moved.length) {
         const parts = [];
-        if (mine) parts.push(`${mine} need your approval`);
-        if (others.length) parts.push(`waiting on ${others.join(", ")}`);
-        toast(`${archiveId ? "Archived one copy. " : ""}Marked ${deleting.length} for deletion — ${parts.join("; ")}.`);
+        if (moved.length) parts.push(`${moved.length} moved to quarantine`);
+        if (waiting.length) parts.push(`${waiting.length} waiting on ${others.join(", ")}`);
+        toast(`${archiveId ? "Archived one copy. " : ""}${parts.join("; ")}.`);
       } else toast("Saved — keeping everything in this group.");
       qc.setQueryData(["group", current], res);
       qc.invalidateQueries({ queryKey: ["summary"] });
@@ -560,8 +561,8 @@ export default function Review({ me }: { me: Me }) {
             <dt><kbd>V</kbd> / double-click</dt><dd>View the selected copy full screen (full resolution, videos play); ← → steps through the group</dd>
           </dl>
           <p className="muted small">
-            Saving only <em>marks</em> files. Each owner approves deletion of their own files under Approvals; approved files move
-            to quarantine and can be restored until they are purged.
+            Your own (and unassigned) copies move to quarantine as soon as you save. Copies owned by someone else wait for their
+            approval under Approvals. Quarantined files can be restored until they are purged.
           </p>
         </Modal>
       )}

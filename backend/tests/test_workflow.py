@@ -48,7 +48,8 @@ def test_every_copy_can_be_deleted(setup):
     """Sometimes nobody wants any copy; the server allows it (the Review screen asks for confirmation)."""
     session, alex, sam, a, b, g = setup
     marked = workflow.mark(session, alex, g.id, [(a.item_id, "delete"), (b.item_id, "delete")])
-    assert {d.state for d in marked} == {"marked"}
+    # Alex's own copy goes straight to quarantine; Sam's waits for Sam.
+    assert sorted(d.state for d in marked) == ["marked", "quarantined"]
     assert session.get(DupGroup, g.id).status == "resolved"
 
 
@@ -98,12 +99,11 @@ def test_only_owner_can_approve_then_quarantine_restore_purge(setup):
         assert expected in actions
 
 
-def test_owner_marking_own_file_still_needs_separate_approval(setup):
+def test_owner_marking_own_file_goes_straight_to_quarantine(setup):
     session, alex, sam, a, b, g = setup
     (d,) = workflow.mark(session, sam, g.id, [(b.item_id, "delete")])
-    assert d.state == "marked"
-    assert os.path.exists(abs_path("Sam/IMG_1.HEIC"))
-    workflow.approve(session, sam, [d.id])
+    assert d.state == "quarantined"
+    assert not os.path.exists(abs_path("Sam/IMG_1.HEIC"))
     assert session.get(File, b.id).status == "quarantined"
 
 
@@ -154,7 +154,7 @@ def test_deleting_the_last_copy_across_groups_is_allowed(session, users):
     workflow.mark(session, alex, g2.id, [(c.item_id, "delete")])
     # Deleting b leaves burst group g2 with nothing: allowed now (the UI asks first).
     (d,) = workflow.mark(session, alex, g1.id, [(b.item_id, "delete")])
-    assert d.state == "marked"
+    assert d.state == "quarantined"
 
 
 def test_unassigned_files_can_be_approved_by_anyone(session, users):
@@ -163,7 +163,7 @@ def test_unassigned_files_can_be_approved_by_anyone(session, users):
     loose = make_file(session, "Misc/x.jpg", None, b"1")
     g = make_group(session, [a, loose])
     (d,) = workflow.mark(session, alex, g.id, [(loose.item_id, "delete")])
-    assert workflow.approve(session, alex, [d.id])["done"] == [d.id]
+    assert d.state == "quarantined"  # anyone may approve unassigned files, so marking one approves it
 
 
 def test_quarantine_name_collisions(session, users):
@@ -171,12 +171,11 @@ def test_quarantine_name_collisions(session, users):
     a = make_file(session, "Sam/keep.jpg", sam, b"k")
     b = make_file(session, "Sam/dup.jpg", sam, b"d")
     g = make_group(session, [a, b])
-    (d,) = workflow.mark(session, sam, g.id, [(b.item_id, "delete")])
     when = datetime.now().replace(microsecond=0)
     clash = abs_path(f".quarantine/{when:%Y-%m-%d}/Sam/dup.jpg")
     os.makedirs(os.path.dirname(clash), exist_ok=True)
     open(clash, "wb").close()
-    workflow.approve(session, sam, [d.id])
+    workflow.mark(session, sam, g.id, [(b.item_id, "delete")])  # own file: quarantined right away
     assert session.get(File, b.id).path.endswith("dup__1.jpg")
 
 
