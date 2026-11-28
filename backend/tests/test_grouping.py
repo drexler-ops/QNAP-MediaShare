@@ -141,3 +141,17 @@ def test_takeout_dates_dont_block_matches_or_make_bursts():
     clusters = compute_clusters(recs, DEFAULTS)
     assert [c.item_ids for c in clusters if c.type == "reencode"] == [[1, 2]]
     assert [c for c in clusters if c.type == "burst"] == []
+
+
+def test_wrong_clock_bursts_stay_bursts_but_match_other_cameras():
+    """Two shots from the same wrong-clock camera seconds apart are still different shots; a copy from
+    another camera hours 'apart' can still be the same photo."""
+    recs = [
+        Rec(1, "image", sha256="a", phash=BASE, width=10, height=10, taken_at=T0, time_trusted=False),
+        Rec(2, "image", sha256="b", phash=flip(BASE, 2, 7), width=10, height=10, taken_at=T0 + timedelta(seconds=2), time_trusted=False),
+        Rec(3, "image", sha256="c", phash=flip(BASE, 3, 8), width=10, height=10, taken_at=T0 + timedelta(hours=6, minutes=31)),
+    ]
+    clusters = compute_clusters(recs, DEFAULTS)
+    reencode = [c.item_ids for c in clusters if c.type == "reencode"]
+    assert reencode in ([[1, 3]], [[2, 3]])
+    assert [c.item_ids for c in clusters if c.type == "burst"] == [[1, 2]]

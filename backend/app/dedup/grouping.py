@@ -139,8 +139,11 @@ def _same_capture(a: Rec, b: Rec) -> bool:
     the upload date)."""
     if not a.taken_at or not b.taken_at:
         return True
-    if not (a.date_trusted and b.date_trusted and a.time_trusted and b.time_trusted):
-        return True
+    if not (a.date_trusted and b.date_trusted):
+        return True  # upload dates / import batches say nothing about when either was taken
+    if a.time_trusted != b.time_trusted:
+        return True  # one camera's clock was wrong: its time can't be compared with another camera's
+    # (two shots that are both "clock off" come from the same wrong clock, so comparing them still works)
     diff = abs((a.taken_at - b.taken_at).total_seconds())
     if diff < 1 or diff > SAME_DAY_SECONDS:
         return True
@@ -191,7 +194,7 @@ def compute_clusters(recs: Iterable[Rec], settings: dict[str, Any]) -> list[Clus
     # root -> members with a trusted capture time (exact copies from step 1 are already joined)
     dated: dict[int, list[Rec]] = defaultdict(list)
     for r in recs:
-        if r.taken_at and r.date_trusted and r.time_trusted:
+        if r.taken_at and r.date_trusted:
             dated[strong.find(r.item_id) if r.item_id in strong.parent else r.item_id].append(r)
 
     for d, a_id, b_id in sorted(candidates):
