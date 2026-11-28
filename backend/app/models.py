@@ -90,6 +90,10 @@ class File(Base):
     codec: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     taken_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    # Seconds added to the camera's date by "Adjust date & time" (re-applied when the file is re-read).
+    taken_shift: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Why the date is probably wrong: takeout | batch | clock (see dedup/dateflags.py). Recomputed on grouping.
+    date_flag: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
     make: Mapped[str | None] = mapped_column(String(128), nullable=True)
     model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     lens: Mapped[str | None] = mapped_column(String(128), nullable=True)

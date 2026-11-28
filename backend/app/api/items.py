@@ -8,7 +8,8 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from ..dedup.keeper import TAKEOUT_KEY
+from ..audit import audit
+from ..jobs import enqueue
 from ..deletion import workflow
 from ..models import DupGroupMember, Face, File, Item, User
 from .deps import current_user, get_db
@@ -69,8 +70,12 @@ def _filters(
         conds.append(File.item_id.in_(archived_items))
     elif archived != "all":  # hidden unless asked for
         conds.append(File.item_id.not_in(archived_items))
-    if date_source == "takeout":  # date only from Google Takeout's .json: often the upload date
-        conds.append(File.exif[TAKEOUT_KEY].as_string().like("date%"))
+    if date_source == "suspect":  # any reason to doubt the date (see dedup/dateflags.py)
+        conds.append(File.date_flag.is_not(None))
+    elif date_source in ("takeout", "batch", "clock"):
+        conds.append(File.date_flag == date_source)
+    elif date_source == "adjusted":
+        conds.append(File.taken_shift.is_not(None))
     return conds
 
 
@@ -201,3 +206,36 @@ def unarchive_items(body: ItemIdsIn, db: Session = Depends(get_db), user: User =
         return {"done": workflow.unarchive(db, user, body.item_ids)}
     except workflow.WorkflowError as e:
         raise HTTPException(e.status, str(e)) from e
+
+
+class AdjustIn(BaseModel):
+    item_ids: list[int]
+    shift_seconds: int
+
+
+@router.post("/items/adjust-time")
+def adjust_time(body: AdjustIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Shift capture times (camera clock was wrong). Owner, unassigned files, or an admin. Stored as an offset
+    so it survives re-reading the file; the photo files themselves are not modified."""
+    if not body.shift_seconds or abs(body.shift_seconds) > 200 * 365 * 86400:
+        raise HTTPException(400, "Choose a shift")
+    items = list(db.scalars(select(Item).where(Item.id.in_(body.item_ids)).options(selectinload(Item.files))))
+    done, skipped = [], []
+    for it in items:
+        p = it.primary
+        if p is None or p.taken_at is None:
+            skipped.append({"id": it.id, "error": "has no date to adjust"})
+            continue
+        if p.owner_id not in (None, user.id) and not user.is_admin:
+            skipped.append({"id": it.id, "error": "belongs to someone else"})
+            continue
+        for f in it.files:
+            if f.taken_at is not None:
+                f.taken_at += timedelta(seconds=body.shift_seconds)
+                f.taken_shift = (f.taken_shift or 0) + body.shift_seconds
+                f.date_flag = None
+        done.append(it.id)
+    if done:
+        audit(db, user.id, "adjust_time", "item", done[0], items=done, shift_seconds=body.shift_seconds)
+        enqueue(db, "group", unique=True, priority=5)  # re-check duplicates and date flags with the new times
+    return {"done": done, "skipped": skipped}

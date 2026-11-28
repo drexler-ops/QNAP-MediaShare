@@ -139,9 +139,16 @@ export function FilterBar({
                     {STATUSES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
                   </select>
                 </label>
-                <label className="check">
-                  <input type="checkbox" checked={value.date_source === "takeout"} onChange={(e) => set({ date_source: e.target.checked ? "takeout" : "" })} />
-                  Only dates from Google Takeout (may be the upload date)
+                <label className="field">
+                  Date may be wrong
+                  <select value={value.date_source} onChange={(e) => set({ date_source: e.target.value })}>
+                    <option value="">Don't filter</option>
+                    <option value="suspect">Any reason</option>
+                    <option value="takeout">Google upload date (Takeout)</option>
+                    <option value="batch">Import batch (many photos in one minute)</option>
+                    <option value="clock">Camera clock looks wrong</option>
+                    <option value="adjusted">Adjusted by hand</option>
+                  </select>
                 </label>
               </div>
             )}

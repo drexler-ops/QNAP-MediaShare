@@ -20,7 +20,8 @@ from ..scanner.hashing import hamming
 from ..scanner.livephoto import pair_live_photos
 from ..scanner.video import signature_distance
 from ..settings_store import get_settings
-from .keeper import TAKEOUT_KEY, rank
+from .dateflags import UNTRUSTED_DATE, UNTRUSTED_TIME, compute_date_flags
+from .keeper import rank
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +38,8 @@ class Rec:
     height: int | None = None
     video_sig: list[str] | None = None
     exif_score: int = 0
-    date_trusted: bool = True  # False when the date came only from Google Takeout (likely the upload date)
+    date_trusted: bool = True  # False for Google upload dates and import batches (see dateflags)
+    time_trusted: bool = True  # also False when the camera's clock was wrong
 
     @property
     def aspect(self) -> float | None:
@@ -135,7 +137,9 @@ def _same_capture(a: Rec, b: Rec) -> bool:
     artefacts. More than a day apart is not a burst: it's the same picture saved again later with a new
     date (scans, re-exports, edits), so it may match. Dates from Google Takeout don't count (they're often
     the upload date)."""
-    if not a.taken_at or not b.taken_at or not a.date_trusted or not b.date_trusted:
+    if not a.taken_at or not b.taken_at:
+        return True
+    if not (a.date_trusted and b.date_trusted and a.time_trusted and b.time_trusted):
         return True
     diff = abs((a.taken_at - b.taken_at).total_seconds())
     if diff < 1 or diff > SAME_DAY_SECONDS:
@@ -187,7 +191,7 @@ def compute_clusters(recs: Iterable[Rec], settings: dict[str, Any]) -> list[Clus
     # root -> members with a trusted capture time (exact copies from step 1 are already joined)
     dated: dict[int, list[Rec]] = defaultdict(list)
     for r in recs:
-        if r.taken_at and r.date_trusted:
+        if r.taken_at and r.date_trusted and r.time_trusted:
             dated[strong.find(r.item_id) if r.item_id in strong.parent else r.item_id].append(r)
 
     for d, a_id, b_id in sorted(candidates):
@@ -296,7 +300,7 @@ def _load_recs(session: Session) -> list[Rec]:
         select(
             File.item_id, File.kind, File.sha256, File.phash, File.taken_at, File.duration,
             File.width, File.height, File.video_sig, File.exif_score,
-            File.exif[TAKEOUT_KEY].as_string(),
+            File.date_flag,
         ).where(
             File.role == "primary",
             File.status.in_(("active", "pending_delete")),
@@ -304,7 +308,8 @@ def _load_recs(session: Session) -> list[Rec]:
             File.item_id.is_not(None),
         )
     )
-    return [Rec(*row[:-1], date_trusted=not (row[-1] or "").startswith("date")) for row in rows]
+    return [Rec(*row[:-1], date_trusted=row[-1] not in UNTRUSTED_DATE, time_trusted=row[-1] not in UNTRUSTED_TIME)
+            for row in rows]
 
 
 def _active_decision_items(session: Session, group_id: int) -> set[int]:
@@ -410,10 +415,12 @@ def sync_groups(session: Session, clusters: list[Cluster], weights: dict[str, fl
 def run_grouping(session: Session) -> dict[str, Any]:
     settings = get_settings(session)
     paired = pair_live_photos(session)
+    date_flags = compute_date_flags(session)
+    session.flush()
     recs = _load_recs(session)
     clusters = compute_clusters(recs, settings)
     stats = sync_groups(session, clusters, settings["keeper_weights"])
     session.commit()
-    result = {"live_pairs": paired, "items": len(recs), "clusters": len(clusters), **stats}
+    result = {"live_pairs": paired, "items": len(recs), "clusters": len(clusters), "date_flags": date_flags, **stats}
     log.info("grouping: %s", result)
     return result

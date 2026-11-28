@@ -135,6 +135,10 @@ export interface FileInfo {
   id: number;
   /** Date came only from Google Takeout's sidecar: for photos without their own date that's the upload date. */
   date_from_takeout?: boolean;
+  /** Why the date is probably wrong: Google upload date, import batch, or a camera with a wrong clock. */
+  date_flag?: "takeout" | "batch" | "clock" | null;
+  /** Seconds added by "Adjust date & time". */
+  taken_shift?: number | null;
   item_id: number;
   role: "primary" | "live_video";
   path: string;

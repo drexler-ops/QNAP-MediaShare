@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, post, type AlbumDetail, type Me, type ShareLinkInfo, type UserRow } from "../api";
 import { useViewer } from "../components/MediaViewer";
+import { AdjustTimeButton } from "../components/AdjustTimeDialog";
 import { RemoveButtons } from "../components/RemoveDialog";
 import { SlideshowButton } from "../components/Slideshow";
 import { internalUrls } from "../media-urls";
@@ -146,6 +147,7 @@ export default function AlbumPage({ me }: { me: Me }) {
           <button className="btn sm" disabled={selected.size !== 1} onClick={() => patch.mutate({ cover_item_id: [...selected][0] })}>★ Set as cover</button>
           <button className="btn sm" disabled={!selected.size || remove.isPending} onClick={() => remove.mutate([...selected])}
             title="Takes it out of this album only; the photo stays in the library">Remove from album</button>
+          <AdjustTimeButton items={items.filter((x) => selected.has(x.id))} onDone={() => sel.stop()} />
           <RemoveButtons items={items.filter((x) => selected.has(x.id))} onDone={() => sel.stop()} />
         </div>
       )}

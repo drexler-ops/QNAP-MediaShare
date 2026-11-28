@@ -75,3 +75,12 @@ def test_takeout_upload_date_is_not_trusted():
     ranked = rank([google, camera], W)
     assert ranked[0][0].id == 2
     assert "Date may be when it was uploaded to Google" in ranked[1][1]["notes"]
+
+
+def test_flagged_dates_dont_count_as_earliest():
+    batch = f(1, "a/x.jpg", "jpg", 2000, 1500, exif=5, taken=datetime(2001, 1, 1))
+    batch.date_flag = "batch"
+    real = f(2, "b/x.jpg", "jpg", 2000, 1500, exif=5, taken=datetime(2012, 8, 9))
+    ranked = rank([batch, real], W)
+    assert ranked[0][0].id == 2
+    assert any("imported" in n for n in ranked[1][1]["notes"])

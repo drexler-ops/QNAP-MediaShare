@@ -81,3 +81,20 @@ def test_rejected_and_repeated_requests(client, files):
     client.post("/api/decisions/reject", json={"ids": [row["decision_id"]]})
     assert c.item_id in browse_ids(client)
     assert client.get("/api/items", params={"status": "pending_delete"}).json()["total"] == 0
+
+
+def test_adjust_time_shifts_own_files_and_survives_rereading(client, files, session):
+    from datetime import datetime
+
+    from app.models import File
+    a, b, c = files
+    for f in (a, b, c):
+        session.get(File, f.id).taken_at = datetime(2008, 4, 15, 3, 0)
+    session.commit()
+    login(client, "Alex")
+    r = client.post("/api/items/adjust-time", json={"item_ids": [a.item_id, c.item_id], "shift_seconds": 12 * 3600}).json()
+    assert r["done"] == [a.item_id] and r["skipped"][0]["error"] == "belongs to someone else"
+    got = {x["id"]: x["primary"] for x in client.get("/api/items").json()["items"]}
+    assert got[a.item_id]["taken_at"].startswith("2008-04-15T15:00") and got[a.item_id]["taken_shift"] == 43200
+    assert got[c.item_id]["taken_at"].startswith("2008-04-15T03:00")
+    assert client.get("/api/items", params={"date_source": "adjusted"}).json()["total"] == 1

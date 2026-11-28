@@ -73,3 +73,11 @@ export const STATUS_LABEL: Record<string, string> = {
 export function cls(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
 }
+
+/** Why a photo's date is probably wrong (see backend dedup/dateflags.py). */
+export const DATE_FLAG_LABEL: Record<string, string> = {
+  takeout: "From Google Takeout: may be when it was uploaded to Google, not when it was taken",
+  batch: "Many photos share this exact minute: probably when they were imported or restored, not taken",
+  clock: "This camera's clock looks wrong: the time (and maybe the day) may be off",
+};
+export const DATE_FLAG_SHORT: Record<string, string> = { takeout: "Upload date?", batch: "Import date?", clock: "Clock off?" };

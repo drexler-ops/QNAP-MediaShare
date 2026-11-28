@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, faceThumbUrl, post, type Me, type PersonDetail } from "../api";
 import AlbumPicker from "../components/AlbumPicker";
 import { useViewer } from "../components/MediaViewer";
+import { AdjustTimeButton } from "../components/AdjustTimeDialog";
 import { RemoveButtons } from "../components/RemoveDialog";
 import { Loading, Modal, Pager, pageCount, Spinner, Thumb, usePageParam, useTileSelection, useToast } from "../ui";
 import { cls } from "../util";
@@ -185,6 +186,7 @@ export default function PersonPage({ me }: { me: Me }) {
               <button className="btn sm" disabled={!photoSel.selected.size} onClick={() => photoSel.setSelected(new Set())}>Clear</button>
               <div className="grow" />
               <button className="btn sm primary" disabled={!photoSel.selected.size} onClick={() => setPicking(true)}>📚 Add to album</button>
+              <AdjustTimeButton items={p.items.filter((x) => photoSel.selected.has(x.id))} onDone={photoSel.stop} />
               <RemoveButtons items={p.items.filter((x) => photoSel.selected.has(x.id))} onDone={photoSel.stop} />
             </div>
           )}

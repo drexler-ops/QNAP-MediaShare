@@ -42,9 +42,11 @@ def takeout_dated(exif: dict | None) -> bool:
 
 
 def trusted_date(f: Any) -> datetime | None:
-    """The file's capture date, or None when it has none we can rely on."""
+    """The file's capture date, or None when it has none we can rely on (Google upload date, import batch)."""
     taken = getattr(f, "taken_at", None)
-    if taken is None or takeout_dated(getattr(f, "exif", None)):
+    flag = getattr(f, "date_flag", None)
+    if taken is None or flag in ("takeout", "batch") or (flag is None and takeout_dated(getattr(f, "exif", None))
+                                                           and getattr(f, "taken_shift", None) is None):
         return None
     return taken
 
@@ -100,8 +102,13 @@ def score_files(files: Sequence[Scorable], weights: dict[str, float]) -> dict[in
         notes: list[str] = []
         if dates_differ and is_earliest:
             notes.append(f"Earliest date ({d:%b} {d.day}, {d.year})" if d else "Earliest date")
-        if takeout_dated(getattr(f, "exif", None)):
+        flag = getattr(f, "date_flag", None) or ("takeout" if takeout_dated(getattr(f, "exif", None)) else None)
+        if flag == "takeout":
             notes.append("Date may be when it was uploaded to Google")
+        elif flag == "batch":
+            notes.append("Date may be when it was imported (many photos share this minute)")
+        elif flag == "clock":
+            notes.append("Camera clock looks wrong: time may be off")
         if f.exif_score >= 5:
             notes.append("Rich EXIF metadata")
         elif f.exif_score == 0:

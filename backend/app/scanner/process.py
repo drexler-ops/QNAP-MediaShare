@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -93,6 +94,8 @@ def process_files(session: Session, file_ids: list[int]) -> dict[str, int]:
                         setattr(f, key, value)
             # Apple .xmp corrections override; Takeout .json fills what's still missing.
             apply_all(f, full, listings[os.path.dirname(full)], xmp_meta)
+            if f.taken_shift and f.taken_at:  # a manual "Adjust date & time" survives re-reading the file
+                f.taken_at += timedelta(seconds=f.taken_shift)
             if f.kind == "image":
                 _process_image(f, full)
             else:

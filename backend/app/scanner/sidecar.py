@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 SUFFIX = ".supplemental-metadata"
@@ -211,6 +211,8 @@ def backfill(session) -> dict[str, int]:
         meta = read_xmp_batch([x for x in todo.values() if x])
         for f in files:
             changed = apply_all(f, abs_path(f.path), listing, meta)
+            if f.taken_shift and f.taken_at and any(c.startswith("date") for c in changed["xmp"]):
+                f.taken_at += timedelta(seconds=f.taken_shift)
             stats["checked"] += 1
             stats["xmp_read"] += bool(todo.get(f.id))
             stats["xmp_dates"] += any(c.startswith("date") for c in changed["xmp"])

@@ -5,9 +5,10 @@ import { Link } from "react-router-dom";
 import { api, qs, type Facets, type ItemInfo } from "../api";
 import { useViewer } from "../components/MediaViewer";
 import AlbumPicker from "../components/AlbumPicker";
+import { AdjustTimeButton } from "../components/AdjustTimeDialog";
 import { RemoveButtons } from "../components/RemoveDialog";
 import { Loading, Pager, Thumb, usePageParam, useTileSelection } from "../ui";
-import { date, STATUS_LABEL } from "../util";
+import { date, DATE_FLAG_LABEL, DATE_FLAG_SHORT, STATUS_LABEL } from "../util";
 
 const PAGE_SIZE = 60;
 type ItemsPage = { total: number; page_size: number; items: ItemInfo[] };
@@ -72,6 +73,7 @@ export default function Browse() {
           <button className="btn sm" disabled={!selected.size} onClick={() => setSelected(new Set())}>Clear</button>
           <div className="grow" />
           <button className="btn sm primary" disabled={!selected.size} onClick={() => setPicking(true)}>📚 Add to album</button>
+          <AdjustTimeButton items={selectedItems} onDone={stopSelecting} />
           <RemoveButtons items={selectedItems} onDone={stopSelecting} />
         </div>
       )}
@@ -94,6 +96,7 @@ export default function Browse() {
                 <div style={{ position: "absolute", top: 6, right: 6, display: "flex", gap: 4 }}>
                   {it.in_group && <span className="badge accent" title="Part of a duplicate group">DUP</span>}
                   {!it.primary.has_exif && <span className="badge warn" title="No EXIF metadata">no EXIF</span>}
+                  {it.primary.date_flag && <span className="badge warn" title={DATE_FLAG_LABEL[it.primary.date_flag]}>{DATE_FLAG_SHORT[it.primary.date_flag]}</span>}
                 </div>
                 {selecting && <span className="tile-check">{selected.has(it.id) ? "✓" : ""}</span>}
               </div>

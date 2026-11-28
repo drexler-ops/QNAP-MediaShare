@@ -64,7 +64,8 @@ function warnings(members: GroupMember[], draft: Record<number, Action>): string
     out.push("You'd delete the only copy with a GPS location.");
   if (any(dropped, (m) => m.primary.has_exif) && !any(kept, (m) => m.primary.has_exif))
     out.push("You'd delete the only copy with camera metadata (EXIF).");
-  const real = (m: GroupMember) => (m.primary.taken_at && !m.primary.date_from_takeout ? new Date(m.primary.taken_at).getTime() : null);
+  const real = (m: GroupMember) =>
+    m.primary.taken_at && !m.primary.date_from_takeout && m.primary.date_flag !== "batch" ? new Date(m.primary.taken_at).getTime() : null;
   if (any(dropped, (m) => real(m) !== null) && !any(kept, (m) => real(m) !== null))
     out.push("You'd delete the only copy that knows when it was taken.");
   else {

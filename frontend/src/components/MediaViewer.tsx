@@ -15,7 +15,8 @@ import { Link } from "react-router-dom";
 import { api, post, type FileInfo, type ItemFace, type ItemInfo } from "../api";
 import { internalUrls, MediaUrlsContext, useMediaUrls, type MediaUrls } from "../media-urls";
 import { Spinner, useMediaQuery, useToast } from "../ui";
-import { bytes, camera, cls, date, dims, duration, STATUS_LABEL } from "../util";
+import { bytes, camera, cls, date, DATE_FLAG_LABEL, dims, duration, STATUS_LABEL } from "../util";
+import { AdjustTimeDialog } from "./AdjustTimeDialog";
 import AlbumPicker from "./AlbumPicker";
 import { RemoveDialog, type RemoveAction } from "./RemoveDialog";
 import { VideoPlayer } from "./MediaView";
@@ -178,6 +179,7 @@ function MediaViewer({
   const [live, setLive] = useState(false);
   const [picker, setPicker] = useState(false);
   const [removing, setRemoving] = useState<RemoveAction | null>(null);
+  const [adjusting, setAdjusting] = useState(false);
   const toast = useToast();
   const [tagging, setTagging] = useState<ItemFace | null>(null);
   const [zoomed, setZoomed] = useState(false);
@@ -275,7 +277,7 @@ function MediaViewer({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (picker || removing || ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName)) return; // let dialogs handle keys
+      if (picker || removing || adjusting || ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName)) return; // let dialogs handle keys
       e.stopImmediatePropagation();
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key;
@@ -302,7 +304,7 @@ function MediaViewer({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [go, onClose, onIndex, entries.length, toggleInfo, toggleFaces, toggleFullscreen, it?.is_live_photo, it?.archived, picker, removing, canRemove, publicMode, tagging]);
+  }, [go, onClose, onIndex, entries.length, toggleInfo, toggleFaces, toggleFullscreen, it?.is_live_photo, it?.archived, picker, removing, adjusting, canRemove, publicMode, tagging]);
 
   // Lock page scroll underneath.
   useEffect(() => {
@@ -485,6 +487,11 @@ function MediaViewer({
               ＋ <span className="vlabel">Album</span>
             </button>
           )}
+          {canRemove && f?.taken_at && (f.date_flag || f.date_from_takeout) && (
+            <button className="vbtn" onClick={() => setAdjusting(true)} title="The date may be wrong: fix it">
+              🕑 <span className="vlabel">Fix date</span>
+            </button>
+          )}
           {!publicMode && it?.archived && (
             <button className="vbtn" onClick={unarchive} title="Show it in Browse, Map and People again">
               ⤒ <span className="vlabel">Unarchive</span>
@@ -592,6 +599,7 @@ function MediaViewer({
         </button>
       )}
       {picker && it && <AlbumPicker itemIds={[it.id]} onClose={() => setPicker(false)} z={3500} />}
+      {adjusting && it && <AdjustTimeDialog items={[it]} onClose={() => setAdjusting(false)} z={3500} />}
       {removing && it && <RemoveDialog action={removing} items={[it]} onClose={() => setRemoving(null)} onDone={afterRemove} z={3500} />}
     </div>
   );
@@ -953,7 +961,7 @@ function InfoPanel({
     return (
       <aside className="viewer-info">
         <dl className="kv">
-          <dt>Taken</dt><dd>{date(f.taken_at)}{f.date_from_takeout && <div className="small" style={{ color: "var(--warn)" }}>From Google Takeout: may be when it was uploaded to Google, not when it was taken</div>}</dd>
+          <dt>Taken</dt><dd>{date(f.taken_at)}{(f.date_flag || f.date_from_takeout) && <div className="small" style={{ color: "var(--warn)" }}>{DATE_FLAG_LABEL[f.date_flag ?? "takeout"]}</div>}{f.taken_shift ? <div className="small faint">Adjusted by hand ({f.taken_shift > 0 ? "+" : "−"}{Math.round(Math.abs(f.taken_shift) / 60)} min from the camera's time)</div> : null}</dd>
           <dt>Camera</dt><dd>{camera(f)}</dd>
           <dt>Dimensions</dt><dd>{dims(f)}</dd>
           {f.kind === "video" && (<><dt>Duration</dt><dd>{duration(f.duration)}</dd></>)}
@@ -985,7 +993,7 @@ function InfoPanel({
         <dt>Owner</dt><dd>{f.owner}</dd>
         <dt>Folder</dt><dd className="mono">{f.folder || "/"}</dd>
         <dt>Status</dt><dd>{STATUS_LABEL[f.status] ?? f.status}</dd>
-        <dt>Taken</dt><dd>{date(f.taken_at)}{f.date_from_takeout && <div className="small" style={{ color: "var(--warn)" }}>From Google Takeout: may be when it was uploaded to Google, not when it was taken</div>}</dd>
+        <dt>Taken</dt><dd>{date(f.taken_at)}{(f.date_flag || f.date_from_takeout) && <div className="small" style={{ color: "var(--warn)" }}>{DATE_FLAG_LABEL[f.date_flag ?? "takeout"]}</div>}{f.taken_shift ? <div className="small faint">Adjusted by hand ({f.taken_shift > 0 ? "+" : "−"}{Math.round(Math.abs(f.taken_shift) / 60)} min from the camera's time)</div> : null}</dd>
         <dt>Camera</dt><dd>{camera(f)}</dd>
         {f.lens && (<><dt>Lens</dt><dd>{f.lens}</dd></>)}
         <dt>Dimensions</dt><dd>{dims(f)}</dd>
