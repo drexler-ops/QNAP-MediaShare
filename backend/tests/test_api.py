@@ -45,10 +45,6 @@ def test_review_approve_quarantine_flow(client, session, users):
     assert r.status_code == 200
     assert r.json()["status"] == "resolved"
 
-    # Last-copy protection is enforced server-side.
-    r = client.post(f"/api/groups/{g.id}/decisions", json={"decisions": [{"item_id": a.item_id, "action": "delete"}]})
-    assert r.status_code == 400
-
     pend = client.get("/api/pending").json()
     assert pend["to_approve"] == [] and len(pend["waiting_on_others"]) == 1
     did = pend["waiting_on_others"][0]["decision_id"]

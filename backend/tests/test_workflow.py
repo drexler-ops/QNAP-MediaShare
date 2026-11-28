@@ -44,10 +44,12 @@ def setup(session, users):
     return session, alex, sam, a, b, g
 
 
-def test_cannot_delete_every_copy(setup):
+def test_every_copy_can_be_deleted(setup):
+    """Sometimes nobody wants any copy; the server allows it (the Review screen asks for confirmation)."""
     session, alex, sam, a, b, g = setup
-    with pytest.raises(WorkflowError, match="keep at least one"):
-        workflow.mark(session, alex, g.id, [(a.item_id, "delete"), (b.item_id, "delete")])
+    marked = workflow.mark(session, alex, g.id, [(a.item_id, "delete"), (b.item_id, "delete")])
+    assert {d.state for d in marked} == {"marked"}
+    assert session.get(DupGroup, g.id).status == "resolved"
 
 
 def test_only_owner_can_approve_then_quarantine_restore_purge(setup):
@@ -142,7 +144,7 @@ def test_live_photo_quarantines_both_files(session, users):
     assert not os.path.exists(abs_path("Sam/IMG_5.MOV"))
 
 
-def test_delete_respects_survivors_across_groups(session, users):
+def test_deleting_the_last_copy_across_groups_is_allowed(session, users):
     alex = users["Alex"]
     a = make_file(session, "Alex/a.jpg", alex, b"1")
     b = make_file(session, "Alex/b.jpg", alex, b"2")
@@ -150,9 +152,9 @@ def test_delete_respects_survivors_across_groups(session, users):
     g1 = make_group(session, [a, b])
     g2 = make_group(session, [b, c], type_="burst")
     workflow.mark(session, alex, g2.id, [(c.item_id, "delete")])
-    # Deleting b would leave burst group g2 with nothing.
-    with pytest.raises(WorkflowError):
-        workflow.mark(session, alex, g1.id, [(b.item_id, "delete")])
+    # Deleting b leaves burst group g2 with nothing: allowed now (the UI asks first).
+    (d,) = workflow.mark(session, alex, g1.id, [(b.item_id, "delete")])
+    assert d.state == "marked"
 
 
 def test_unassigned_files_can_be_approved_by_anyone(session, users):

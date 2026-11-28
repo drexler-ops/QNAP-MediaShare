@@ -1,7 +1,7 @@
 """Two-stage manual deletion: mark -> owner approves -> quarantine -> (restore | purge).
 
 Rules enforced here (not just in the UI):
-  * Every duplicate group must keep at least one live copy.
+  * Deleting every copy in a group is allowed (sometimes nobody wants any of them); the UI asks first.
   * Only the owner of a file (or anyone, for files outside a user folder) can approve its deletion.
   * Nothing is ever deleted outright: approval moves files to quarantine; purge is a later, separate step.
 """
@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
-from typing import Iterable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -67,20 +66,6 @@ def _item_deleting(session: Session, item_id: int) -> bool:
 def _item_alive(item: Item) -> bool:
     p = item.primary
     return bool(p and p.status in ("active", "pending_delete"))
-
-
-def _check_survivors(session: Session, group_ids: Iterable[int]) -> None:
-    for gid in set(group_ids):
-        group = session.get(DupGroup, gid)
-        if group is None:
-            continue
-        survivors = 0
-        for m in group.members:
-            item = _item(session, m.item_id)
-            if _item_alive(item) and not _item_deleting(session, m.item_id):
-                survivors += 1
-        if survivors == 0:
-            raise WorkflowError(f"Group {gid} must keep at least one copy.")
 
 
 def refresh_group_status(session: Session, group: DupGroup) -> None:
@@ -162,7 +147,6 @@ def mark(session: Session, user: User, group_id: int, decisions: list[tuple[int,
         audit(session, user.id, f"mark_{action}", "item", item_id, group_id=group_id, decision_id=d.id)
 
     session.flush()
-    _check_survivors(session, affected_groups)
     for gid in affected_groups:
         g = session.get(DupGroup, gid)
         if g:

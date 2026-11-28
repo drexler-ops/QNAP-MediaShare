@@ -136,6 +136,7 @@ export default function Review({ me }: { me: Me }) {
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
   const [playing, setPlaying] = useState<number | null>(null);
   const [help, setHelp] = useState(false);
+  const [confirmAll, setConfirmAll] = useState(false);
   const viewer = useViewer();
 
   const g = group.data;
@@ -181,12 +182,26 @@ export default function Review({ me }: { me: Me }) {
   const keptCount = g ? g.members.filter((m) => draft[m.id] === "keep" && (!lockReason(m) || m.primary.status === "active")).length : 0;
   const warn = g ? warnings(g.members, draft) : [];
 
+  const deleteCount = g ? editable.filter((m) => draft[m.id] === "delete").length : 0;
+  // Deleting every copy is allowed, but only after an explicit confirmation.
+  const requestSave = () => {
+    if (save.isPending) return;
+    if (keptCount === 0 && deleteCount > 0) setConfirmAll(true);
+    else save.mutate(undefined);
+  };
+  // archiveId: "Archive one copy, delete the rest" — that copy is kept (and archived) instead of deleted.
   const save = useMutation({
-    mutationFn: () =>
-      post<GroupDetail>(`/api/groups/${current}/decisions`, {
-        decisions: editable.map((m) => ({ item_id: m.id, action: draft[m.id] })),
-      }),
-    onSuccess: (res) => {
+    mutationFn: async (archiveId?: number) => {
+      const res = await post<GroupDetail>(`/api/groups/${current}/decisions`, {
+        decisions: editable.map((m) => ({ item_id: m.id, action: m.id === archiveId ? "keep" : draft[m.id] })),
+      });
+      if (archiveId) {
+        await post("/api/items/remove", { item_ids: [archiveId], action: "archive", note: "Archived from a duplicate group; the other copies were deleted" });
+        qc.invalidateQueries({ queryKey: ["items"] });
+      }
+      return res;
+    },
+    onSuccess: (res, archiveId) => {
       const deleting = res.members.filter((m) => m.decision?.action === "delete" && m.decision.state === "marked");
       const others = [...new Set(deleting.filter((m) => m.owner_id !== null && m.owner_id !== me.id).map((m) => m.owner))];
       const mine = deleting.filter((m) => m.owner_id === null || m.owner_id === me.id).length;
@@ -194,7 +209,7 @@ export default function Review({ me }: { me: Me }) {
         const parts = [];
         if (mine) parts.push(`${mine} need your approval`);
         if (others.length) parts.push(`waiting on ${others.join(", ")}`);
-        toast(`Marked ${deleting.length} for deletion — ${parts.join("; ")}.`);
+        toast(`${archiveId ? "Archived one copy. " : ""}Marked ${deleting.length} for deletion — ${parts.join("; ")}.`);
       } else toast("Saved — keeping everything in this group.");
       qc.setQueryData(["group", current], res);
       qc.invalidateQueries({ queryKey: ["summary"] });
@@ -243,7 +258,7 @@ export default function Review({ me }: { me: Me }) {
         e.preventDefault();
         setAction(m, "toggle");
       } else if (k === "enter") {
-        if (keptCount > 0 && !save.isPending && editable.length) save.mutate();
+        if (editable.length) requestSave();
         else if (!editable.length) next();
       } else if (k === "s") next();
       else if (k === "z") setZoom((z) => (z > 1 ? 1 : 2.5));
@@ -255,7 +270,7 @@ export default function Review({ me }: { me: Me }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [g, focus, next, prev, setAction, keptCount, save, dismiss, editable.length, viewer.isOpen, openViewer]);
+  }, [g, focus, next, prev, setAction, keptCount, save, dismiss, editable.length, viewer.isOpen, openViewer, requestSave]);
 
   const filters = (
     <div className="row">
@@ -492,19 +507,43 @@ export default function Review({ me }: { me: Me }) {
             ) : (
               <button
                 className="btn primary lg"
-                disabled={keptCount === 0 || save.isPending}
-                onClick={() => save.mutate()}
-                title={keptCount === 0 ? "Keep at least one copy" : "Save decisions and go to the next group (Enter)"}
+                disabled={save.isPending}
+                onClick={requestSave}
+                title={keptCount === 0 && deleteCount > 0 ? "Deletes every copy in this group (asks first)" : "Save decisions and go to the next group (Enter)"}
               >
-                {keptCount === 0
-                  ? "Keep at least one copy"
-                  : `Save & next — delete ${editable.filter((m) => draft[m.id] === "delete").length}`}{" "}
+                {keptCount === 0 && deleteCount > 0 ? `Save & next — delete all ${deleteCount}` : `Save & next — delete ${deleteCount}`}{" "}
                 <kbd>Enter</kbd>
               </button>
             )}
           </div>
         </>
       )}
+
+      {confirmAll && g && (() => {
+        const best = editable.find((m) => m.suggested_keep) ?? editable[0];
+        return (
+          <Modal
+            title={`Delete all ${deleteCount} copies?`}
+            onClose={() => setConfirmAll(false)}
+            footer={
+              <>
+                <button className="btn" onClick={() => setConfirmAll(false)}>Cancel</button>
+                <button className="btn danger" onClick={() => { setConfirmAll(false); save.mutate(undefined); }}>Delete all</button>
+                <button className="btn primary" autoFocus onClick={() => { setConfirmAll(false); save.mutate(best.id); }}>Archive one, delete the rest</button>
+              </>
+            }
+          >
+            <p style={{ marginTop: 0 }}>You're not keeping any copy of this {g.type === "video" ? "video" : "photo"}. You can:</p>
+            <ul style={{ margin: 0, paddingLeft: 18 }}>
+              <li><strong>Archive one, delete the rest:</strong> the best copy ({best.primary.name}{best.owner ? `, ${best.owner}` : ""}) is hidden from Browse, Map and People but kept; the others are deleted.</li>
+              <li><strong>Delete all:</strong> every copy is deleted.</li>
+            </ul>
+            <p className="small muted" style={{ marginBottom: 0 }}>
+              Deleted copies move to quarantine once approved and can be restored until they're purged. Copies owned by someone else wait for their approval.
+            </p>
+          </Modal>
+        );
+      })()}
 
       {help && (
         <Modal title="Keyboard shortcuts" onClose={() => setHelp(false)}>
