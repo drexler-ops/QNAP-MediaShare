@@ -64,8 +64,17 @@ function warnings(members: GroupMember[], draft: Record<number, Action>): string
     out.push("You'd delete the only copy with a GPS location.");
   if (any(dropped, (m) => m.primary.has_exif) && !any(kept, (m) => m.primary.has_exif))
     out.push("You'd delete the only copy with camera metadata (EXIF).");
-  if (any(dropped, (m) => !!m.primary.taken_at) && !any(kept, (m) => !!m.primary.taken_at))
+  const real = (m: GroupMember) => (m.primary.taken_at && !m.primary.date_from_takeout ? new Date(m.primary.taken_at).getTime() : null);
+  if (any(dropped, (m) => real(m) !== null) && !any(kept, (m) => real(m) !== null))
     out.push("You'd delete the only copy that knows when it was taken.");
+  else {
+    const dates = members.map(real).filter((t): t is number => t !== null);
+    const first = Math.min(...dates);
+    const DAY = 86_400_000;
+    const isFirst = (m: GroupMember) => { const t = real(m); return t !== null && t - first <= DAY; };
+    if (dates.length && Math.max(...dates) - first > DAY && any(dropped, isFirst) && !any(kept, isFirst))
+      out.push(`You'd delete the only copy with the earliest date (${date(new Date(first).toISOString(), false)}); it's most likely the original.`);
+  }
   if (any(dropped, (m) => m.is_live_photo) && !any(kept, (m) => m.is_live_photo))
     out.push("You'd delete the only Live Photo version (the kept copy has no motion).");
   const px = (m: GroupMember) => (m.primary.width ?? 0) * (m.primary.height ?? 0);

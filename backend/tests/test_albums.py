@@ -85,9 +85,35 @@ def test_private_shared_and_collaborative(client, photos, users):
     login(client, "Sam")
     assert client.post(f"/api/albums/{aid}/items", json={"item_ids": [c.item_id]}).json()["added"] == 1
     assert client.patch(f"/api/albums/{aid}", json={"title": "Mine now"}).status_code == 403  # only owner renames
-    assert client.post(f"/api/albums/{aid}/links", json={}).status_code == 403  # only owner shares publicly
     assert client.delete(f"/api/albums/{aid}").status_code == 403
     assert client.get(f"/api/albums/{aid}").json()["links"] == []
+
+
+def test_members_create_and_reuse_share_links(client, photos, users):
+    a, _, _ = photos
+    login(client, "Alex")
+    aid = new_album(client, "Trip", [a.item_id])["id"]
+    login(client, "Sam")
+    assert client.post(f"/api/albums/{aid}/links", json={}).status_code == 404  # not shared with Sam yet
+
+    login(client, "Alex")
+    client.put(f"/api/albums/{aid}/members", json={"members": [{"user_id": users["Sam"].id, "role": "viewer"}]})
+    owners = client.post(f"/api/albums/{aid}/links", json={}).json()
+
+    login(client, "Sam")  # a view-only member can still create and reuse links
+    mine = client.post(f"/api/albums/{aid}/links", json={}).json()
+    assert mine["can_revoke"] and mine["created_by"] == "Sam"
+    seen = {x["id"]: x for x in client.get(f"/api/albums/{aid}").json()["links"]}
+    assert set(seen) == {owners["id"], mine["id"]}
+    assert seen[owners["id"]]["can_revoke"] is False and seen[owners["id"]]["token"] == owners["token"]
+    assert client.post(f"/api/albums/{aid}/links/{owners['id']}/revoke").status_code == 403
+
+    login(client, "Alex")  # the owner can revoke anyone's link
+    assert client.post(f"/api/albums/{aid}/links/{mine['id']}/revoke").json()["state"] == "revoked"
+    assert len(client.get(f"/api/albums/{aid}").json()["links"]) == 2  # owner keeps the history
+
+    login(client, "Sam")  # members only see links that still work
+    assert [x["id"] for x in client.get(f"/api/albums/{aid}").json()["links"]] == [owners["id"]]
 
 
 def test_deleting_a_duplicate_swaps_album_to_kept_copy(session, users, photos):

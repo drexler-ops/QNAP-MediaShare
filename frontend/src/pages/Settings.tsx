@@ -217,7 +217,7 @@ function Detection() {
       <h3>Which copy to keep — weights</h3>
       <div className="form-grid">
         {(Object.keys(w) as (keyof typeof w)[]).map((k) => (
-          <Num key={k} label={{ exif: "EXIF metadata", gps: "GPS location", resolution: "Resolution", format: "Original format", size: "File size" }[k]}
+          <Num key={k} label={{ date: "Earliest date", exif: "EXIF metadata", gps: "GPS location", resolution: "Resolution", format: "Original format", size: "File size" }[k]}
             value={w[k]} onChange={(v) => set("keeper_weights", { ...w, [k]: v })} />
         ))}
       </div>

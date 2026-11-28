@@ -69,6 +69,8 @@ export default function Pending({ me }: { me: Me }) {
     });
   const allSelected = rows.length > 0 && selected.size === rows.length;
   const confirmRows = confirm ? rows.filter((r) => confirm.includes(r.decision_id)) : [];
+  const deleteRows = confirmRows.filter((r) => r.designation !== "archive");
+  const archiveOnly = confirmRows.length > 0 && deleteRows.length === 0;
 
   return (
     <>
@@ -106,8 +108,9 @@ export default function Pending({ me }: { me: Me }) {
             <thead>
               <tr>
                 <th style={{ width: 36 }} />
+                <th>Request</th>
                 <th>Keeping</th>
-                <th>To delete</th>
+                <th>File</th>
                 <th>Details</th>
                 <th>Marked by</th>
                 <th />
@@ -118,6 +121,9 @@ export default function Pending({ me }: { me: Me }) {
                 <tr key={r.decision_id}>
                   <td>
                     <input type="checkbox" checked={selected.has(r.decision_id)} onChange={() => toggle(r.decision_id)} aria-label="Select" />
+                  </td>
+                  <td className="small">
+                    <Designation r={r} />
                   </td>
                   <td>
                     {r.kept ? (
@@ -156,7 +162,9 @@ export default function Pending({ me }: { me: Me }) {
                     <div className="row" style={{ justifyContent: "flex-end" }}>
                       {r.group_id && <Link className="btn sm ghost" to={`/review?group=${r.group_id}&status=all`}>Group</Link>}
                       <button className="btn sm" onClick={() => reject.mutate([r.decision_id])}>Keep</button>
-                      <button className="btn sm danger" onClick={() => setConfirm([r.decision_id])}>Approve</button>
+                      <button className={r.designation === "archive" ? "btn sm primary" : "btn sm danger"} onClick={() => setConfirm([r.decision_id])}>
+                        {r.designation === "archive" ? "Archive" : "Approve"}
+                      </button>
                     </div>
                   </td>
                 </tr>
@@ -184,6 +192,7 @@ export default function Pending({ me }: { me: Me }) {
                     <div style={{ fontWeight: 600 }}>{r.item.primary.name}</div>
                     <div className="small faint mono">{r.item.primary.folder}</div>
                   </td>
+                  <td className="small"><Designation r={r} /></td>
                   <td className="small">Waiting on <strong>{r.item.owner}</strong> · marked {date(r.marked_at)}</td>
                   <td style={{ textAlign: "right" }}>
                     <button className="btn sm" onClick={() => cancel.mutate([r.decision_id])}>Withdraw</button>
@@ -198,20 +207,47 @@ export default function Pending({ me }: { me: Me }) {
 
       {confirm && (
         <Confirm
-          title={`Move ${confirm.length} ${confirm.length === 1 ? "file" : "files"} to quarantine?`}
-          confirmLabel="Approve & move to quarantine"
-          danger
+          title={archiveOnly
+            ? `Archive ${confirm.length} ${confirm.length === 1 ? "file" : "files"}?`
+            : `Approve ${confirm.length} ${confirm.length === 1 ? "request" : "requests"}?`}
+          confirmLabel={archiveOnly ? "Archive" : "Approve"}
+          danger={!archiveOnly}
           busy={approve.isPending}
           onCancel={() => setConfirm(null)}
           onConfirm={() => approve.mutate(confirm)}
         >
-          <p style={{ marginTop: 0 }}>
-            {bytes(confirmRows.reduce((n, r) => n + r.item.primary.size + (r.item.companion?.size ?? 0), 0))} will be moved out of
-            your folders into <code>.quarantine</code> on the NAS. Nothing is permanently deleted yet. You can restore files from the
-            Quarantine page until they're purged.
-          </p>
+          {deleteRows.length > 0 && (
+            <p style={{ marginTop: 0 }}>
+              {deleteRows.length} {deleteRows.length === 1 ? "file" : "files"} ({bytes(deleteRows.reduce((n, r) => n + r.item.primary.size + (r.item.companion?.size ?? 0), 0))})
+              will be moved out of your folders into <code>.quarantine</code> on the NAS. Nothing is permanently deleted yet. You can restore
+              files from the Quarantine page until they're purged.
+            </p>
+          )}
+          {confirmRows.length > deleteRows.length && (
+            <p style={{ marginTop: 0 }}>
+              {confirmRows.length - deleteRows.length} {confirmRows.length - deleteRows.length === 1 ? "file" : "files"} will be archived: hidden
+              from Browse, Map and People, but left in place. You can unarchive any time.
+            </p>
+          )}
         </Confirm>
       )}
     </>
+  );
+}
+
+const DESIGNATION: Record<PendingRow["designation"], { label: string; cls: string }> = {
+  duplicate: { label: "Duplicate", cls: "badge accent" },
+  deletion: { label: "Deletion", cls: "badge delete" },
+  archive: { label: "Archive", cls: "badge" },
+};
+
+/** Why a file is waiting: a duplicate from Review, or a deletion/archive someone asked for, plus their note. */
+function Designation({ r }: { r: PendingRow }) {
+  const d = DESIGNATION[r.designation] ?? DESIGNATION.deletion;
+  return (
+    <div>
+      <span className={d.cls}>{d.label}</span>
+      {r.note && <div className="muted" style={{ marginTop: 4, maxWidth: 220 }}>“{r.note}”</div>}
+    </div>
   );
 }

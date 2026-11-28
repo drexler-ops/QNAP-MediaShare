@@ -49,6 +49,9 @@ class Item(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    # Archived: hidden from Browse, Map and People, but the files stay where they are (and in albums).
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    archived_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
     files: Mapped[list["File"]] = relationship(back_populates="item", order_by="File.id")
 
@@ -171,7 +174,8 @@ class Decision(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     group_id: Mapped[int | None] = mapped_column(ForeignKey("dup_groups.id", ondelete="SET NULL"), nullable=True, index=True)
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), index=True)
-    action: Mapped[str] = mapped_column(String(8))  # keep | delete | skip
+    # keep | delete | skip (duplicate review, group_id set) or delete | archive (from the viewer/selection, no group)
+    action: Mapped[str] = mapped_column(String(8))
     # recorded (keep/skip) | marked -> approved -> quarantined -> purged
     # | rejected | cancelled | restored | superseded
     state: Mapped[str] = mapped_column(String(16), index=True)
@@ -182,6 +186,7 @@ class Decision(Base):
     resolved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)  # optional reason given with a delete/archive request
 
     item: Mapped[Item] = relationship()
     group: Mapped[DupGroup | None] = relationship()

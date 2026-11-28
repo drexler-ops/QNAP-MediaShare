@@ -163,8 +163,9 @@ def get_person(
 ):
     """One person: a page of their photos (newest first) and a page of their faces."""
     p = _person(db, person_id)
-    live = (Face.person_id == p.id, File.status.in_(LIVE), File.item_id.is_not(None))
-    # Photos: one row per item, newest first.
+    archived = select(Item.id).where(Item.archived_at.is_not(None))
+    live = (Face.person_id == p.id, File.status.in_(LIVE), File.item_id.is_not(None), File.item_id.not_in(archived))
+    # Photos: one row per item, newest first (archived photos are hidden here, as in Browse).
     newest = func.max(File.taken_at)
     item_q = (
         select(File.item_id).join(Face, Face.file_id == File.id).where(*live)

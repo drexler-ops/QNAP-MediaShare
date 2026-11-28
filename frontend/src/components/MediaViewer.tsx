@@ -17,6 +17,7 @@ import { internalUrls, MediaUrlsContext, useMediaUrls, type MediaUrls } from "..
 import { Spinner, useMediaQuery, useToast } from "../ui";
 import { bytes, camera, cls, date, dims, duration, STATUS_LABEL } from "../util";
 import AlbumPicker from "./AlbumPicker";
+import { RemoveDialog, type RemoveAction } from "./RemoveDialog";
 import { VideoPlayer } from "./MediaView";
 
 /** One thing to show. `file` (the primary file id) lets the filmstrip draw thumbnails without extra requests. */
@@ -176,6 +177,8 @@ function MediaViewer({
   const [showFaces, setShowFaces] = useState(() => !publicMode && readPref("viewer.faces", false));
   const [live, setLive] = useState(false);
   const [picker, setPicker] = useState(false);
+  const [removing, setRemoving] = useState<RemoveAction | null>(null);
+  const toast = useToast();
   const [tagging, setTagging] = useState<ItemFace | null>(null);
   const [zoomed, setZoomed] = useState(false);
   const [drag, setDrag] = useState<{ dx: number; dy: number } | null>(null);
@@ -202,6 +205,23 @@ function MediaViewer({
   const many = entries.length > 1;
   const stripOn = many && (!touch || stripPref);
   const download = f && f.status !== "purged" ? urls.download(f.id) : null;
+  const canRemove = !publicMode && !!it && !!f && f.status === "active";
+  const afterRemove = (r: { done: number[] }) => {
+    if (!it || !r.done.includes(it.id)) return; // sent for approval: stay on it
+    if (index < entries.length - 1) onIndex(index + 1);
+    else if (index > 0) onIndex(index - 1);
+    else onClose();
+  };
+  const unarchive = async () => {
+    if (!it) return;
+    try {
+      await post("/api/items/unarchive", { item_ids: [it.id] });
+      toast("Unarchived. It's back in Browse.");
+      for (const k of ["items", "item", "person", "map"]) qc.invalidateQueries({ queryKey: [k] });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), true);
+    }
+  };
   const facesQ = useQuery({
     queryKey: ["item-faces", entry.item],
     queryFn: () => fetchFaces(entry.item),
@@ -255,7 +275,7 @@ function MediaViewer({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (picker || ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName)) return; // let dialogs handle keys
+      if (picker || removing || ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName)) return; // let dialogs handle keys
       e.stopImmediatePropagation();
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key;
@@ -275,12 +295,14 @@ function MediaViewer({
       else if (k === "0") zoom.current?.reset();
       else if ((k === "l" || k === "L") && it?.is_live_photo) setLive((v) => !v);
       else if ((k === "a" || k === "A") && !publicMode) setPicker(true);
+      else if ((k === "e" || k === "E") && canRemove && !it?.archived) setRemoving("archive");
+      else if ((k === "Delete" || k === "#") && canRemove) setRemoving("delete");
       else return;
       e.preventDefault();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [go, onClose, onIndex, entries.length, toggleInfo, toggleFaces, toggleFullscreen, it?.is_live_photo, picker, publicMode, tagging]);
+  }, [go, onClose, onIndex, entries.length, toggleInfo, toggleFaces, toggleFullscreen, it?.is_live_photo, it?.archived, picker, removing, canRemove, publicMode, tagging]);
 
   // Lock page scroll underneath.
   useEffect(() => {
@@ -435,7 +457,8 @@ function MediaViewer({
           <strong title={f?.path}>{f?.name ?? "Loading…"}</strong>
           {f && (
             <span className="viewer-sub">
-              {[f.owner, f.taken_at ? date(f.taken_at, false) : null, f.kind === "video" ? duration(f.duration) : dims(f)]
+              {[f.owner, f.taken_at ? date(f.taken_at, false) : null, f.kind === "video" ? duration(f.duration) : dims(f), it?.archived ? "Archived" : null,
+                f.status !== "active" ? STATUS_LABEL[f.status] ?? f.status : null]
                 .filter(Boolean)
                 .join(" · ")}
             </span>
@@ -460,6 +483,21 @@ function MediaViewer({
           {!publicMode && f && (
             <button className="vbtn" onClick={() => setPicker(true)} title="Add to an album (A)">
               ＋ <span className="vlabel">Album</span>
+            </button>
+          )}
+          {!publicMode && it?.archived && (
+            <button className="vbtn" onClick={unarchive} title="Show it in Browse, Map and People again">
+              ⤒ <span className="vlabel">Unarchive</span>
+            </button>
+          )}
+          {canRemove && !it?.archived && (
+            <button className="vbtn" onClick={() => setRemoving("archive")} title="Archive: hide from Browse, Map and People (E)">
+              ▣ <span className="vlabel">Archive</span>
+            </button>
+          )}
+          {canRemove && (
+            <button className="vbtn vbtn-danger" onClick={() => setRemoving("delete")} title="Delete: move to quarantine (Del)">
+              🗑 <span className="vlabel">Delete</span>
             </button>
           )}
           <button className={cls("vbtn", showInfo && "on")} onClick={toggleInfo} title="Details (I)">
@@ -554,6 +592,7 @@ function MediaViewer({
         </button>
       )}
       {picker && it && <AlbumPicker itemIds={[it.id]} onClose={() => setPicker(false)} z={3500} />}
+      {removing && it && <RemoveDialog action={removing} items={[it]} onClose={() => setRemoving(null)} onDone={afterRemove} z={3500} />}
     </div>
   );
 }
@@ -914,7 +953,7 @@ function InfoPanel({
     return (
       <aside className="viewer-info">
         <dl className="kv">
-          <dt>Taken</dt><dd>{date(f.taken_at)}</dd>
+          <dt>Taken</dt><dd>{date(f.taken_at)}{f.date_from_takeout && <div className="small" style={{ color: "var(--warn)" }}>From Google Takeout: may be when it was uploaded to Google, not when it was taken</div>}</dd>
           <dt>Camera</dt><dd>{camera(f)}</dd>
           <dt>Dimensions</dt><dd>{dims(f)}</dd>
           {f.kind === "video" && (<><dt>Duration</dt><dd>{duration(f.duration)}</dd></>)}
@@ -946,7 +985,7 @@ function InfoPanel({
         <dt>Owner</dt><dd>{f.owner}</dd>
         <dt>Folder</dt><dd className="mono">{f.folder || "/"}</dd>
         <dt>Status</dt><dd>{STATUS_LABEL[f.status] ?? f.status}</dd>
-        <dt>Taken</dt><dd>{date(f.taken_at)}</dd>
+        <dt>Taken</dt><dd>{date(f.taken_at)}{f.date_from_takeout && <div className="small" style={{ color: "var(--warn)" }}>From Google Takeout: may be when it was uploaded to Google, not when it was taken</div>}</dd>
         <dt>Camera</dt><dd>{camera(f)}</dd>
         {f.lens && (<><dt>Lens</dt><dd>{f.lens}</dd></>)}
         <dt>Dimensions</dt><dd>{dims(f)}</dd>

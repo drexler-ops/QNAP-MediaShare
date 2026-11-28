@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { api, post, qs, type Facets, type GroupCard, type GroupType, type Summary } from "../api";
 import { Confirm, Loading, Thumb, useToast } from "../ui";
-import { bytes, cls, TYPE_HINT, TYPE_LABEL } from "../util";
+import { bytes, cls, STATUS_LABEL, TYPE_HINT, TYPE_LABEL } from "../util";
 
 const TYPES: GroupType[] = ["exact", "reencode", "video", "burst"];
 
@@ -179,7 +179,7 @@ export default function Overview() {
                     key={m.item_id}
                     file={m.file_id ? { id: m.file_id, thumb: true, kind: "image", duration: null, ext: "" } : null}
                     className={cls(m.suggested_keep && "keeper")}
-                    dim={m.status === "quarantined" || m.status === "purged"}
+                    flag={m.status === "quarantined" || m.status === "purged" ? STATUS_LABEL[m.status] : null}
                   />
                 ))}
               </div>

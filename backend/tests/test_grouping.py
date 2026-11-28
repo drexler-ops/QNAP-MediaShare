@@ -114,3 +114,30 @@ def test_stem_fallback_ignores_long_videos():
     stills = [Candidate(1, "a/IMG_9.JPG", None)]
     videos = [Candidate(2, "a/IMG_9.MOV", None, 60.0)]
     assert match_pairs(stills, videos) == []
+
+
+def test_lookalikes_years_apart_still_match_but_bursts_dont():
+    recs = [
+        Rec(1, "image", sha256="a", phash=BASE, width=10, height=10, taken_at=T0),
+        # same picture saved again five years later (scan / re-export): a re-encode, not a different shot
+        Rec(2, "image", sha256="b", phash=flip(BASE, 3, 1), width=10, height=10, taken_at=T0 + timedelta(days=5 * 365)),
+        # 20 minutes later: a different shot, never a re-encode
+        Rec(3, "image", sha256="c", phash=flip(BASE, 2, 2), width=10, height=10, taken_at=T0 + timedelta(minutes=20)),
+    ]
+    clusters = compute_clusters(recs, DEFAULTS)
+    assert [c.item_ids for c in clusters if c.type == "reencode"] == [[1, 2]]
+
+
+def test_takeout_dates_dont_block_matches_or_make_bursts():
+    recs = [
+        Rec(1, "image", sha256="a", phash=BASE, width=10, height=10, taken_at=T0),
+        # Takeout gave this copy its upload date, 3 hours after the real one: still the same photo
+        Rec(2, "image", sha256="b", phash=flip(BASE, 3, 3), width=10, height=10,
+            taken_at=T0 + timedelta(hours=3, minutes=7), date_trusted=False),
+        # another Takeout upload in the same second, similar-looking: not a "burst"
+        Rec(3, "image", sha256="c", phash=flip(BASE, 12, 4), width=10, height=10,
+            taken_at=T0 + timedelta(hours=3, minutes=7), date_trusted=False),
+    ]
+    clusters = compute_clusters(recs, DEFAULTS)
+    assert [c.item_ids for c in clusters if c.type == "reencode"] == [[1, 2]]
+    assert [c for c in clusters if c.type == "burst"] == []

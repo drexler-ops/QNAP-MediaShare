@@ -16,7 +16,7 @@ DEFAULTS: dict[str, Any] = {
     "video_duration_tolerance": 2.0,  # seconds
     "video_frame_threshold": 10,  # mean per-frame pHash distance for video match
     # Keeper scoring weights (relative)
-    "keeper_weights": {"exif": 40, "gps": 15, "resolution": 25, "format": 15, "size": 5},
+    "keeper_weights": {"date": 120, "exif": 40, "gps": 15, "resolution": 25, "format": 15, "size": 5},
     # Scanning
     "scan_interval_minutes": 30,
     "scans_paused": False,

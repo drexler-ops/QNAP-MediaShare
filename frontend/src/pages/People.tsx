@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, faceThumbUrl, type PeopleList, type PersonSummary } from "../api";
-import { Loading, Pager, pageCount, Spinner, usePageParam, useToast } from "../ui";
+import { Loading, matchesQuery, Pager, pageCount, SearchBox, Spinner, usePageParam, useToast } from "../ui";
 import { cls } from "../util";
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -13,6 +13,7 @@ export default function People() {
   const qc = useQueryClient();
   const toast = useToast();
   const [showHidden, setShowHidden] = useState(false);
+  const [search, setSearch] = useState("");
   const [page, setPage] = usePageParam();
   const q = useQuery({
     queryKey: ["people", showHidden, page],
@@ -57,6 +58,7 @@ export default function People() {
   if (q.isLoading || !q.data) return <Loading />;
   const { status, named, unnamed, unnamed_total, review } = q.data;
   const processing = status.enabled && status.photos_done < status.photos_total;
+  const shown = named.filter((p) => matchesQuery(search, p.name));
 
   return (
     <>
@@ -69,6 +71,7 @@ export default function People() {
           </span>
         )}
         <div className="spacer" />
+        {status.enabled && named.length > 0 && <SearchBox value={search} onChange={setSearch} placeholder="Search people" className="page-search" />}
         {review > 0 && <Link to="/people/review" className="btn primary">Review {review} suggestion{review === 1 ? "" : "s"}</Link>}
         <label className="check small">
           <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> Show hidden
@@ -103,18 +106,22 @@ export default function People() {
           <h2>Named</h2>
           {named.length === 0 ? (
             <p className="muted">Nobody named yet. Name one of the groups below.</p>
+          ) : !shown.length ? (
+            <p className="muted">Nobody named "{search}".</p>
           ) : (
             <div className="people-grid">
-              {named.map((p) => (
+              {shown.map((p) => (
                 <Link key={p.id} to={`/people/${p.id}`} className={cls("person-card", p.hidden && "hidden-person")}>
                   <Avatar person={p} />
                   <strong>{p.name}</strong>
+                  {p.hidden && <span className="badge">Hidden</span>}
                   <span className="small muted">{p.photos.toLocaleString()} photo{p.photos === 1 ? "" : "s"}</span>
                 </Link>
               ))}
             </div>
           )}
 
+          {!search && <>
           <h2 style={{ marginTop: 28 }}>
             Who's this? <span className="muted small" style={{ fontWeight: 400 }}>{unnamed_total.toLocaleString()} unnamed group{unnamed_total === 1 ? "" : "s"}</span>
           </h2>
@@ -136,6 +143,7 @@ export default function People() {
             </div>
           )}
           <Pager page={page} pages={lastPage} onPage={setPage} />
+          </>}
           <datalist id="people-names">{names.data?.map((n) => <option key={n.id} value={n.name} />)}</datalist>
         </>
       )}

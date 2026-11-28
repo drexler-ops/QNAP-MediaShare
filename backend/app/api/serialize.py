@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..dedup.keeper import takeout_dated
 from ..models import File, Item, User
 
 
@@ -42,6 +43,7 @@ def file_dict(f: File, names: Names) -> dict[str, Any]:
         "duration": f.duration,
         "codec": f.codec,
         "taken_at": iso(f.taken_at),
+        "date_from_takeout": takeout_dated(f.exif),
         "make": f.make,
         "model": f.model,
         "lens": f.lens,
@@ -70,6 +72,7 @@ def item_dict(item: Item, names: Names) -> dict[str, Any]:
         "primary": file_dict(primary, names) if primary else None,
         "companion": file_dict(companion, names) if companion else None,
         "is_live_photo": companion is not None and companion.role == "live_video",
+        "archived": item.archived_at is not None,
         "owner_id": primary.owner_id if primary else None,
         "owner": (names(primary.owner_id) if primary else None) or "Unassigned",
     }

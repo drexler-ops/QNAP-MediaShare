@@ -20,7 +20,7 @@ from ..scanner.hashing import hamming
 from ..scanner.livephoto import pair_live_photos
 from ..scanner.video import signature_distance
 from ..settings_store import get_settings
-from .keeper import rank
+from .keeper import TAKEOUT_KEY, rank
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +37,7 @@ class Rec:
     height: int | None = None
     video_sig: list[str] | None = None
     exif_score: int = 0
+    date_trusted: bool = True  # False when the date came only from Google Takeout (likely the upload date)
 
     @property
     def aspect(self) -> float | None:
@@ -125,13 +126,19 @@ def _aspect_ok(a: Rec, b: Rec, tolerance: float = 0.03) -> bool:
     return abs(a.aspect - b.aspect) <= tolerance
 
 
+SAME_DAY_SECONDS = 86400
+
+
 def _same_capture(a: Rec, b: Rec) -> bool:
-    """False when both copies carry capture times that disagree -> different shots (e.g. a burst),
-    even if they look nearly identical. Whole-hour differences are treated as timezone artefacts."""
-    if not a.taken_at or not b.taken_at:
+    """False when both copies carry capture times that disagree by seconds to hours -> different shots
+    (e.g. a burst), even if they look nearly identical. Whole-hour differences are treated as timezone
+    artefacts. More than a day apart is not a burst: it's the same picture saved again later with a new
+    date (scans, re-exports, edits), so it may match. Dates from Google Takeout don't count (they're often
+    the upload date)."""
+    if not a.taken_at or not b.taken_at or not a.date_trusted or not b.date_trusted:
         return True
     diff = abs((a.taken_at - b.taken_at).total_seconds())
-    if diff < 1:
+    if diff < 1 or diff > SAME_DAY_SECONDS:
         return True
     hours, rem = divmod(diff, 3600)
     return hours <= 14 and (rem < 1 or 3600 - rem < 1)
@@ -154,7 +161,9 @@ def compute_clusters(recs: Iterable[Rec], settings: dict[str, Any]) -> list[Clus
             strong.union(ids[0], other)
             edge_dist.append((ids[0], other, 0))
 
-    # 2. Re-encoded images: BK-tree over distinct pHash values.
+    # 2. Re-encoded images: BK-tree over distinct pHash values. Closest pairs are joined first, and a join
+    # is refused if it would put two different shots (capture times seconds-to-hours apart) in one group,
+    # e.g. through a copy saved years later that looks like both.
     threshold = int(settings["reencode_threshold"])
     buckets: dict[str, list[int]] = defaultdict(list)
     for r in recs:
@@ -163,19 +172,35 @@ def compute_clusters(recs: Iterable[Rec], settings: dict[str, Any]) -> list[Clus
     tree = BKTree()
     for h in buckets:
         tree.add(int(h, 16), h)
+    candidates: list[tuple[int, int, int]] = []  # (distance, a, b)
     for h, ids in buckets.items():
         rep = by_id[ids[0]]
         for other in ids[1:]:
             if _aspect_ok(rep, by_id[other]) and _same_capture(rep, by_id[other]):
-                strong.union(rep.item_id, other)
-                edge_dist.append((rep.item_id, other, 0))
+                candidates.append((0, rep.item_id, other))
         for h2, d in tree.query(int(h, 16), threshold):
             if h2 <= h:  # each unordered pair once (and skip self)
                 continue
             rep2 = by_id[buckets[h2][0]]
             if _aspect_ok(rep, rep2) and _same_capture(rep, rep2):
-                strong.union(rep.item_id, rep2.item_id)
-                edge_dist.append((rep.item_id, rep2.item_id, d))
+                candidates.append((d, rep.item_id, rep2.item_id))
+    # root -> members with a trusted capture time (exact copies from step 1 are already joined)
+    dated: dict[int, list[Rec]] = defaultdict(list)
+    for r in recs:
+        if r.taken_at and r.date_trusted:
+            dated[strong.find(r.item_id) if r.item_id in strong.parent else r.item_id].append(r)
+
+    for d, a_id, b_id in sorted(candidates):
+        ra, rb = strong.find(a_id), strong.find(b_id)
+        if ra == rb:
+            edge_dist.append((a_id, b_id, d))
+            continue
+        da, db_ = dated.get(ra, []), dated.get(rb, [])
+        if any(not _same_capture(x, y) for x in da for y in db_):
+            continue
+        strong.union(a_id, b_id)
+        dated[strong.find(a_id)] = da + db_
+        edge_dist.append((a_id, b_id, d))
 
     # 3. Videos: similar duration + similar frame signatures.
     tol = float(settings["video_duration_tolerance"])
@@ -230,7 +255,7 @@ def compute_clusters(recs: Iterable[Rec], settings: dict[str, Any]) -> list[Clus
     window = float(settings["burst_window_seconds"])
     timed = []
     for r in recs:
-        if r.kind != "image" or not r.phash or not r.taken_at:
+        if r.kind != "image" or not r.phash or not r.taken_at or not r.date_trusted:
             continue
         root = strong.find(r.item_id) if r.item_id in strong.parent else r.item_id
         if root in rep_of_root and rep_of_root[root] != r.item_id:
@@ -271,6 +296,7 @@ def _load_recs(session: Session) -> list[Rec]:
         select(
             File.item_id, File.kind, File.sha256, File.phash, File.taken_at, File.duration,
             File.width, File.height, File.video_sig, File.exif_score,
+            File.exif[TAKEOUT_KEY].as_string(),
         ).where(
             File.role == "primary",
             File.status.in_(("active", "pending_delete")),
@@ -278,7 +304,7 @@ def _load_recs(session: Session) -> list[Rec]:
             File.item_id.is_not(None),
         )
     )
-    return [Rec(*row) for row in rows]
+    return [Rec(*row[:-1], date_trusted=not (row[-1] or "").startswith("date")) for row in rows]
 
 
 def _active_decision_items(session: Session, group_id: int) -> set[int]:

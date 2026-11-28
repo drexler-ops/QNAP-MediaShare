@@ -9,7 +9,7 @@ import { api, qs, type Facets } from "../api";
 import { useViewer } from "../components/MediaViewer";
 import { thumbUrl } from "../util";
 import { useAppConfig } from "../ui";
-import { FilterBar, type BrowseFilters } from "./Browse";
+import { EMPTY_FILTERS, FilterBar, type BrowseFilters } from "../components/FilterBar";
 
 export default function MapPage() {
   const el = useRef<HTMLDivElement>(null);
@@ -17,9 +17,7 @@ export default function MapPage() {
   const layer = useRef<L.MarkerClusterGroup | null>(null);
   const viewer = useViewer();
   const cfg = useAppConfig();
-  const [filters, setFilters] = useState<BrowseFilters>({
-    owner: "", kind: "", has_exif: "", has_gps: "", camera: "", date_from: "", date_to: "", q: "", status: "", sort: "", live: "", people: "",
-  });
+  const [filters, setFilters] = useState<BrowseFilters>({ ...EMPTY_FILTERS, sort: "" });
   const facets = useQuery({ queryKey: ["facets"], queryFn: () => api<Facets>("/api/facets") });
   const points = useQuery({
     queryKey: ["map", filters.owner, filters.kind, filters.camera, filters.date_from, filters.date_to, filters.people],

@@ -62,6 +62,9 @@ def _decision_rows(db: Session, decisions: list[Decision]) -> list[dict]:
         rows.append({
             "decision_id": d.id,
             "group_id": d.group_id,
+            # why it's waiting: a duplicate (from Review), or a deletion / archive asked for directly
+            "designation": "duplicate" if d.group_id else ("archive" if d.action == "archive" else "deletion"),
+            "note": d.note,
             "marked_by": names(d.marked_by),
             "marked_at": iso(d.marked_at),
             "item": item_dict(it, names),

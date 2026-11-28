@@ -79,6 +79,7 @@ export interface ShareLinkInfo {
   allow_download: boolean;
   view_count: number;
   last_viewed_at: string | null;
+  can_revoke: boolean;
 }
 
 export interface AlbumDetail extends AlbumSummary {
@@ -132,6 +133,8 @@ export interface UserRow {
 
 export interface FileInfo {
   id: number;
+  /** Date came only from Google Takeout's sidecar: for photos without their own date that's the upload date. */
+  date_from_takeout?: boolean;
   item_id: number;
   role: "primary" | "live_video";
   path: string;
@@ -172,6 +175,7 @@ export interface ItemInfo {
   is_live_photo: boolean;
   owner_id: number | null;
   owner: string;
+  archived?: boolean;
   in_group?: boolean;
   group_ids?: number[];
 }
@@ -225,6 +229,8 @@ export interface Summary {
 export interface PendingRow {
   decision_id: number;
   group_id: number | null;
+  designation: "duplicate" | "deletion" | "archive";
+  note: string | null;
   marked_by: string | null;
   marked_at: string | null;
   item: ItemInfo;
@@ -246,7 +252,7 @@ export interface Settings {
   burst_window_seconds: number;
   video_duration_tolerance: number;
   video_frame_threshold: number;
-  keeper_weights: Record<"exif" | "gps" | "resolution" | "format" | "size", number>;
+  keeper_weights: Record<"date" | "exif" | "gps" | "resolution" | "format" | "size", number>;
   scan_interval_minutes: number;
   scans_paused: boolean;
   purge_days: number;

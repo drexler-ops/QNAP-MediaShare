@@ -79,7 +79,12 @@ def share_url(token: str) -> str:
     return f"{config.public_share_url}/s/{token}" if config.public_share_url else f"/s/{token}"
 
 
-def link_dict(link: ShareLink, names: Names) -> dict:
+def can_revoke(album: Album, link: ShareLink, user: User) -> bool:
+    """The album's owner can revoke any link; a member can revoke the links they created."""
+    return svc.role_of(album, user) == "owner" or (link.created_by is not None and link.created_by == user.id)
+
+
+def link_dict(link: ShareLink, names: Names, album: Album | None = None, user: User | None = None) -> dict:
     return {
         "id": link.id,
         "url": share_url(link.token),
@@ -92,6 +97,7 @@ def link_dict(link: ShareLink, names: Names) -> dict:
         "allow_download": link.allow_download,
         "view_count": link.view_count,
         "last_viewed_at": iso(link.last_viewed_at),
+        "can_revoke": bool(album and user and can_revoke(album, link, user)),
     }
 
 
@@ -123,7 +129,12 @@ def detail(db: Session, album: Album, user: User) -> dict:
         for ai in album.items if ai.item_id in items
     ]
     out["members"] = [{"user_id": m.user_id, "name": names(m.user_id), "role": m.role} for m in album.members]
-    out["links"] = [link_dict(link, names) for link in sorted(album.links, key=lambda x: x.id, reverse=True)] if role == "owner" else []
+    # Everyone the album is shared with can reuse its links. The owner also sees revoked/expired ones (history).
+    out["links"] = [
+        link_dict(link, names, album, user)
+        for link in sorted(album.links, key=lambda x: x.id, reverse=True)
+        if role == "owner" or svc.link_state(link) == "active"
+    ]
     return out
 
 
@@ -225,7 +236,7 @@ def members(album_id: int, body: MembersIn, db: Session = Depends(get_db), user:
 
 @router.post("/{album_id}/links")
 def create_link(album_id: int, body: LinkIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    album, _ = _guard(_load(db, album_id), user, "own")
+    album, _ = _guard(_load(db, album_id), user, "view")  # any member (viewer or editor) may create links
     pw = (body.password or "").strip()
     if pw and len(pw) < 4:
         raise HTTPException(400, "Use at least 4 characters for a link password")
@@ -241,19 +252,21 @@ def create_link(album_id: int, body: LinkIn, db: Session = Depends(get_db), user
     db.flush()
     audit(db, user.id, "share_link_create", "album", album.id, link_id=link.id, expires_days=body.expires_days,
           password=bool(pw), allow_download=body.allow_download)
-    return link_dict(link, Names(db))
+    return link_dict(link, Names(db), album, user)
 
 
 @router.post("/{album_id}/links/{link_id}/revoke")
 def revoke_link(album_id: int, link_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    album, _ = _guard(_load(db, album_id), user, "own")
+    album, _ = _guard(_load(db, album_id), user, "view")
     link = next((x for x in album.links if x.id == link_id), None)
     if link is None:
         raise HTTPException(404, "Link not found")
+    if not can_revoke(album, link, user):
+        raise HTTPException(403, "Only the album's owner or the person who created this link can revoke it")
     if link.revoked_at is None:
         link.revoked_at = datetime.now()
         audit(db, user.id, "share_link_revoke", "album", album.id, link_id=link.id)
-    return link_dict(link, Names(db))
+    return link_dict(link, Names(db), album, user)
 
 
 @router.get("/for-item/{item_id}")

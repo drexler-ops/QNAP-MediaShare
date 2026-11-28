@@ -1,5 +1,6 @@
 // Upload photos/videos from this device (PC drag-and-drop, phone/tablet photo picker).
 // Files go up in resumable 8 MB chunks, so big videos survive flaky mobile connections.
+// Picked files first wait in a review grid (remove any added by mistake); nothing is sent until "Upload".
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -16,7 +17,7 @@ interface UploadConfig {
   extensions: string[];
 }
 
-type Status = "queued" | "uploading" | "finishing" | "saved" | "duplicate" | "error";
+type Status = "staged" | "queued" | "uploading" | "finishing" | "saved" | "duplicate" | "error";
 
 interface Job {
   key: string;
@@ -27,7 +28,10 @@ interface Job {
   path?: string;
   itemId?: number;
   fileId?: number;
+  preview?: string; // object URL for the review grid
 }
+
+const VIDEO_EXT = new Set(["mov", "mp4", "m4v", "3gp", "mkv", "webm", "avi", "mts", "m2ts", "wmv"]);
 
 const CONCURRENCY = 2;
 const isIOS = () =>
@@ -111,6 +115,12 @@ export default function Upload() {
   }, []);
 
   const active = jobs.some((j) => j.status === "queued" || j.status === "uploading" || j.status === "finishing");
+  const staged = jobs.filter((j) => j.status === "staged");
+
+  // Free preview memory when leaving the page.
+  const jobsRef = useRef(jobs);
+  jobsRef.current = jobs;
+  useEffect(() => () => jobsRef.current.forEach((j) => j.preview && URL.revokeObjectURL(j.preview)), []);
 
   // Pump the queue: keep up to CONCURRENCY uploads in flight.
   useEffect(() => {
@@ -144,14 +154,14 @@ export default function Upload() {
   }, [jobs, update, qc]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active && !staged.length) return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [active]);
+  }, [active, staged.length]);
 
   const addFiles = (list: FileList | File[]) => {
     const exts = new Set(cfg.data?.extensions ?? []);
@@ -160,10 +170,20 @@ export default function Upload() {
       const key = `${Date.now()}-${i}-${file.name}`;
       if (!exts.has(ext)) return { key, file, status: "error", sent: 0, message: "Not a photo or video" };
       if (cfg.data && file.size > cfg.data.max_bytes) return { key, file, status: "error", sent: 0, message: "Too large" };
-      return { key, file, status: "queued", sent: 0 };
+      return { key, file, status: "staged", sent: 0, preview: URL.createObjectURL(file) };
     });
     setJobs((js) => [...added, ...js]);
   };
+
+  const unstage = (keys: Set<string>) =>
+    setJobs((js) =>
+      js.filter((j) => {
+        if (!keys.has(j.key)) return true;
+        if (j.preview) URL.revokeObjectURL(j.preview);
+        return false;
+      }),
+    );
+  const startUpload = () => setJobs((js) => js.map((j) => (j.status === "staged" ? { ...j, status: "queued" } : j)));
 
   const retry = (j: Job) => update(j.key, { status: "queued", sent: 0, message: undefined });
   const clearDone = () => setJobs((js) => js.filter((j) => !["saved", "duplicate"].includes(j.status)));
@@ -176,8 +196,10 @@ export default function Upload() {
     error: jobs.filter((j) => j.status === "error").length,
     pending: jobs.filter((j) => ["queued", "uploading", "finishing"].includes(j.status)).length,
   };
-  const totalBytes = jobs.filter((j) => j.status !== "error").reduce((n, j) => n + j.file.size, 0);
-  const sentBytes = jobs.filter((j) => j.status !== "error").reduce((n, j) => n + Math.min(j.sent, j.file.size), 0);
+  const sent = jobs.filter((j) => j.status !== "staged");
+  const stagedBytes = staged.reduce((n, j) => n + j.file.size, 0);
+  const totalBytes = sent.filter((j) => j.status !== "error").reduce((n, j) => n + j.file.size, 0);
+  const sentBytes = sent.filter((j) => j.status !== "error").reduce((n, j) => n + Math.min(j.sent, j.file.size), 0);
 
   return (
     <>
@@ -221,7 +243,7 @@ export default function Upload() {
           >
             <div className="dropzone-icon">⬆</div>
             <strong>Choose photos &amp; videos</strong>
-            <span className="muted small">or drag them here · up to {bytes(c.max_bytes)} each</span>
+            <span className="muted small">or drag them here · up to {bytes(c.max_bytes)} each · you can review them before uploading</span>
             <span className="faint small">
               Saved to <code>{c.destination}</code>, by month taken. Files already on the NAS are skipped.
             </span>
@@ -249,7 +271,7 @@ export default function Upload() {
               </select>
             </label>
             <div className="grow" />
-            {jobs.length > 0 && (
+            {sent.length > 0 && (
               <div className="small muted" style={{ textAlign: "right" }}>
                 {counts.saved} saved · {counts.duplicate} already on NAS · {counts.error} failed
                 {counts.pending > 0 && ` · ${counts.pending} to go`}
@@ -260,7 +282,25 @@ export default function Upload() {
             )}
           </div>
 
-          {jobs.length > 0 && (
+          {staged.length > 0 && (
+            <div className="card staged-card">
+              <div className="row staged-head">
+                <div className="grow">
+                  <strong>{staged.length} {staged.length === 1 ? "file" : "files"} ready to upload</strong>
+                  <div className="small muted">{bytes(stagedBytes)} · tap ✕ to remove anything added by mistake</div>
+                </div>
+                <button className="btn sm ghost" onClick={() => unstage(new Set(staged.map((j) => j.key)))}>Remove all</button>
+                <button className="btn primary" onClick={startUpload}>
+                  ⬆ Upload {staged.length} {staged.length === 1 ? "file" : "files"}
+                </button>
+              </div>
+              <div className="staged-grid">
+                {staged.map((j) => <StagedTile key={j.key} job={j} onRemove={() => unstage(new Set([j.key]))} />)}
+              </div>
+            </div>
+          )}
+
+          {sent.length > 0 && (
             <div className="card">
               <div className="row" style={{ padding: "10px 14px", borderBottom: "1px solid var(--border)" }}>
                 <strong className="grow">This session</strong>
@@ -268,7 +308,7 @@ export default function Upload() {
                 <button className="btn sm ghost" onClick={clearDone} disabled={!counts.saved && !counts.duplicate}>Clear finished</button>
               </div>
               <div className="upload-list">
-                {jobs.map((j) => {
+                {sent.map((j) => {
                   const pct = j.file.size ? Math.round((Math.min(j.sent, j.file.size) / j.file.size) * 100) : 0;
                   return (
                     <div key={j.key} className={cls("upload-row", j.status)}>
@@ -287,7 +327,7 @@ export default function Upload() {
                         )}
                       </div>
                       <span className={cls("badge", j.status === "saved" && "keep", j.status === "duplicate" && "warn", j.status === "error" && "delete")}>
-                        {{ queued: "Waiting", uploading: "Uploading", finishing: "Finishing", saved: "Saved", duplicate: "Skipped", error: "Failed" }[j.status]}
+                        {{ staged: "Ready", queued: "Waiting", uploading: "Uploading", finishing: "Finishing", saved: "Saved", duplicate: "Skipped", error: "Failed" }[j.status]}
                       </span>
                       {(j.status === "saved" || j.status === "duplicate") && j.itemId && (
                         <button className="btn sm" onClick={() => viewer.open([{ item: j.itemId!, file: j.fileId }])}>View</button>
@@ -304,5 +344,28 @@ export default function Upload() {
         </>
       )}
     </>
+  );
+}
+
+/** One picked file in the review grid: a local preview (nothing uploaded yet) with a remove button. */
+function StagedTile({ job, onRemove }: { job: Job; onRemove: () => void }) {
+  const [broken, setBroken] = useState(false);
+  const ext = job.file.name.split(".").pop()?.toLowerCase() ?? "";
+  const isVideo = job.file.type.startsWith("video/") || VIDEO_EXT.has(ext);
+  return (
+    <div className="staged-tile" title={`${job.file.name} · ${bytes(job.file.size)}`}>
+      {job.preview && !broken ? (
+        isVideo ? (
+          <video src={`${job.preview}#t=0.1`} muted playsInline preload="metadata" onError={() => setBroken(true)} />
+        ) : (
+          <img src={job.preview} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} />
+        )
+      ) : (
+        <div className="ph">{ext.toUpperCase()}</div>
+      )}
+      {isVideo && <span className="badge staged-kind">▶</span>}
+      <button className="staged-remove" onClick={onRemove} aria-label={`Remove ${job.file.name}`}>✕</button>
+      <div className="staged-name">{job.file.name}</div>
+    </div>
   );
 }

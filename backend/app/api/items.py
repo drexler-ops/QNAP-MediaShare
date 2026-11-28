@@ -4,9 +4,12 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from ..dedup.keeper import TAKEOUT_KEY
+from ..deletion import workflow
 from ..models import DupGroupMember, Face, File, Item, User
 from .deps import current_user, get_db
 from .serialize import Names, file_dict, item_dict
@@ -26,6 +29,8 @@ def _filters(
     q: str | None,
     live: bool | None = None,
     people: str | None = None,
+    date_source: str | None = None,
+    archived: str | None = None,
 ) -> list:
     conds: list = [File.role == "primary"]
     for pid in [int(x) for x in (people or "").split(",") if x.strip().isdigit()]:
@@ -59,6 +64,13 @@ def _filters(
         conds.append(func.lower(func.coalesce(File.original_path, File.path)).like(f"%{q.lower()}%"))
     if live is True:
         conds.append(File.item_id.in_(select(File.item_id).where(File.role == "live_video")))
+    archived_items = select(Item.id).where(Item.archived_at.is_not(None))
+    if archived == "only":
+        conds.append(File.item_id.in_(archived_items))
+    elif archived != "all":  # hidden unless asked for
+        conds.append(File.item_id.not_in(archived_items))
+    if date_source == "takeout":  # date only from Google Takeout's .json: often the upload date
+        conds.append(File.exif[TAKEOUT_KEY].as_string().like("date%"))
     return conds
 
 
@@ -75,13 +87,15 @@ def list_items(
     q: str | None = None,
     live: bool | None = None,
     people: str | None = None,
+    date_source: str | None = None,
+    archived: str | None = None,
     sort: str = "taken_desc",
     page: int = Query(1, ge=1),
     page_size: int = Query(60, ge=1, le=200),
     db: Session = Depends(get_db),
     _: User = Depends(current_user),
 ):
-    conds = _filters(owner, kind, has_exif, has_gps, camera, date_from, date_to, status, q, live, people)
+    conds = _filters(owner, kind, has_exif, has_gps, camera, date_from, date_to, status, q, live, people, date_source, archived)
     total = db.scalar(select(func.count(File.id)).where(*conds)) or 0
     order = {
         "taken_desc": (File.taken_at.desc().nulls_last(), File.id.desc()),
@@ -160,3 +174,30 @@ def map_points(
     conds = _filters(owner, kind, None, True, camera, date_from, date_to, None, None, None, people)
     rows = db.execute(select(File.id, File.item_id, File.gps_lat, File.gps_lon).where(*conds).limit(300_000)).all()
     return {"points": [[fid, iid, round(lat, 6), round(lon, 6)] for fid, iid, lat, lon in rows]}
+
+
+class RemovalIn(BaseModel):
+    item_ids: list[int]
+    action: str  # delete | archive
+    note: str | None = None
+
+
+class ItemIdsIn(BaseModel):
+    item_ids: list[int]
+
+
+@router.post("/items/remove")
+def remove_items(body: RemovalIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Delete (to quarantine) or archive. Your own/unassigned files happen at once; others go to their owner."""
+    try:
+        return workflow.request_removal(db, user, body.item_ids, body.action, body.note)
+    except workflow.WorkflowError as e:
+        raise HTTPException(e.status, str(e)) from e
+
+
+@router.post("/items/unarchive")
+def unarchive_items(body: ItemIdsIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    try:
+        return {"done": workflow.unarchive(db, user, body.item_ids)}
+    except workflow.WorkflowError as e:
+        raise HTTPException(e.status, str(e)) from e

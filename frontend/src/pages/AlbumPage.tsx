@@ -3,10 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, post, type AlbumDetail, type Me, type ShareLinkInfo, type UserRow } from "../api";
 import { useViewer } from "../components/MediaViewer";
+import { RemoveButtons } from "../components/RemoveDialog";
 import { SlideshowButton } from "../components/Slideshow";
 import { internalUrls } from "../media-urls";
 import { Confirm, Loading, Modal, Pager, pageCount, Thumb, useAppConfig, usePageParam, useTileSelection, useToast } from "../ui";
-import { cls, date } from "../util";
+import { cls, date, STATUS_LABEL } from "../util";
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -130,7 +131,7 @@ export default function AlbumPage({ me }: { me: Me }) {
                 {selecting ? "Done" : "Select"}
               </button>
             )}
-            {isOwner && <button className="btn primary" onClick={() => setSharing(true)}>Share</button>}
+            <button className={isOwner ? "btn primary" : "btn"} onClick={() => setSharing(true)}>{isOwner ? "Share" : "Share link"}</button>
             {isOwner && <button className="btn ghost" onClick={() => setConfirmDelete(true)}>Delete album</button>}
           </div>
         )}
@@ -143,7 +144,9 @@ export default function AlbumPage({ me }: { me: Me }) {
           <button className="btn sm" disabled={!selected.size} onClick={() => setSelected(new Set())}>Clear</button>
           <div className="grow" />
           <button className="btn sm" disabled={selected.size !== 1} onClick={() => patch.mutate({ cover_item_id: [...selected][0] })}>★ Set as cover</button>
-          <button className="btn sm danger" disabled={!selected.size || remove.isPending} onClick={() => remove.mutate([...selected])}>Remove from album</button>
+          <button className="btn sm" disabled={!selected.size || remove.isPending} onClick={() => remove.mutate([...selected])}
+            title="Takes it out of this album only; the photo stays in the library">Remove from album</button>
+          <RemoveButtons items={items.filter((x) => selected.has(x.id))} onDone={() => sel.stop()} />
         </div>
       )}
 
@@ -174,7 +177,7 @@ export default function AlbumPage({ me }: { me: Me }) {
                 }}
               >
                 <div style={{ position: "relative" }}>
-                  <Thumb file={it.primary} size="100%" live={it.is_live_photo} dim={it.primary.status !== "active" && it.primary.status !== "pending_delete"} />
+                  <Thumb file={it.primary} size="100%" live={it.is_live_photo} flag={it.primary.status !== "active" && it.primary.status !== "pending_delete" ? STATUS_LABEL[it.primary.status] ?? it.primary.status : it.archived ? "Archived" : null} />
                   {a.cover_item_id === it.id && <span className="badge accent tile-flag">★ Cover</span>}
                   {selecting && <span className="tile-check">{selected.has(it.id) ? "✓" : ""}</span>}
                 </div>
@@ -244,13 +247,14 @@ function ShareDialog({ album, me, onClose, onChanged }: { album: AlbumDetail; me
     onError: (e) => toast(errMsg(e), true),
   });
 
+  const isOwner = album.role === "owner";
   const others = (users.data?.users ?? []).filter((u) => u.id !== me.id && u.is_active && !members.some((m) => m.user_id === u.id));
   const name = (uid: number) => users.data?.users.find((u) => u.id === uid)?.name ?? `#${uid}`;
 
   return (
     <Modal title={`Share “${album.title}”`} onClose={onClose} wide>
-      <div className="share-cols">
-        <section>
+      <div className={cls("share-cols", !isOwner && "single")}>
+        {isOwner && <section>
           <h3>People in this app</h3>
           <p className="small muted" style={{ marginTop: 0 }}>They see it under Albums → Shared with me. Editors can add, remove and reorder photos.</p>
           {members.length === 0 && <p className="small faint">Not shared with anyone yet.</p>}
@@ -271,13 +275,15 @@ function ShareDialog({ album, me, onClose, onChanged }: { album: AlbumDetail; me
             </select>
             <button className="btn sm" disabled={!addUser} onClick={() => { saveMembers.mutate([...members, { user_id: Number(addUser), role: "viewer" }]); setAddUser(""); }}>Add</button>
           </div>
-        </section>
+          <p className="small faint">Everyone you share with can also copy this album's public links or create their own. You can revoke any link.</p>
+        </section>}
 
         <section>
           <h3>Public link (anyone with the link)</h3>
           <p className="small muted" style={{ marginTop: 0 }}>
             Opens a read-only page with just this album: no sign-in, and no access to anything else. Owner names, folders and locations are
             never shown.
+            {!isOwner && <> Reuse an existing link below, or create your own. You can revoke links you created; {album.owner} can revoke any.</>}
           </p>
           {!cfg.share_base_url && (
             <div className="banner info small" style={{ marginBottom: 10 }}>
@@ -315,12 +321,13 @@ function ShareDialog({ album, me, onClose, onChanged }: { album: AlbumDetail; me
                       {l.has_password && <span className="badge">🔒 password</span>}
                       <span className="badge">{l.allow_download ? "downloads on" : "view only"}</span>
                       <span className="badge">{l.view_count} views</span>
+                      {l.created_by && <span className="badge">by {l.created_by === me.name ? "you" : l.created_by}</span>}
                     </div>
                   </div>
                   {l.state === "active" && (
                     <div className="row" style={{ flexWrap: "nowrap" }}>
                       <button className="btn sm" onClick={() => copy(l)}>Copy</button>
-                      <button className="btn sm danger" onClick={() => revoke.mutate(l)}>Revoke</button>
+                      {l.can_revoke && <button className="btn sm danger" onClick={() => revoke.mutate(l)}>Revoke</button>}
                     </div>
                   )}
                 </div>

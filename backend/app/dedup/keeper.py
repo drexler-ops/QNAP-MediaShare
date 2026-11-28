@@ -1,12 +1,13 @@
 """Decide which copy in a duplicate group to suggest keeping.
 
-Priority (per the requirements): EXIF/GPS presence, then resolution, then original format.
+Priority: the earliest real capture date (a copy dated 2005 is the original of one dated 2010), then
+EXIF/GPS presence, resolution and original format.
 """
 from __future__ import annotations
 
 import posixpath
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Protocol, Sequence
 
 FORMAT_SCORES = {
@@ -28,6 +29,26 @@ COPY_NAME_RE = re.compile(
 )
 
 
+# Dates closer than this count as "the same date" (timezones, clock drift, re-saves on the same day).
+SAME_DATE = timedelta(days=1)
+TAKEOUT_KEY = "Google Takeout"  # set in File.exif when a date/location came from a Takeout .json
+
+
+def takeout_dated(exif: dict | None) -> bool:
+    """True when the file's date came only from Google Takeout's sidecar. For photos without their own
+    date, Google records when they were uploaded, so that date says nothing about when they were taken."""
+    note = (exif or {}).get(TAKEOUT_KEY)
+    return isinstance(note, str) and note.startswith("date")
+
+
+def trusted_date(f: Any) -> datetime | None:
+    """The file's capture date, or None when it has none we can rely on."""
+    taken = getattr(f, "taken_at", None)
+    if taken is None or takeout_dated(getattr(f, "exif", None)):
+        return None
+    return taken
+
+
 class Scorable(Protocol):
     id: int
     path: str
@@ -39,6 +60,8 @@ class Scorable(Protocol):
     gps_lat: float | None
     gps_lon: float | None
     first_seen_at: datetime | None
+    taken_at: datetime | None
+    exif: dict | None
 
 
 def format_score(path: str, ext: str) -> tuple[float, bool]:
@@ -52,8 +75,17 @@ def score_files(files: Sequence[Scorable], weights: dict[str, float]) -> dict[in
     """Return {file.id: {"score": float, "breakdown": {...}, "notes": [...]}}."""
     max_px = max(((f.width or 0) * (f.height or 0) for f in files), default=0) or 1
     max_size = max((f.size or 0 for f in files), default=0) or 1
+    dates = {f.id: trusted_date(f) for f in files}
+    real = [d for d in dates.values() if d is not None]
+    earliest = min(real, default=None)
+    # Only worth a point when the copies actually disagree (or some have no usable date).
+    dates_differ = earliest is not None and (
+        len(real) < len(files) or max(real) - earliest > SAME_DATE
+    )
     out: dict[int, dict[str, Any]] = {}
     for f in files:
+        d = dates[f.id]
+        is_earliest = d is not None and earliest is not None and d - earliest <= SAME_DATE
         px = (f.width or 0) * (f.height or 0)
         has_gps = f.gps_lat is not None and f.gps_lon is not None
         fmt, copied = format_score(f.path, f.ext)
@@ -63,8 +95,13 @@ def score_files(files: Sequence[Scorable], weights: dict[str, float]) -> dict[in
             "resolution": weights.get("resolution", 0) * px / max_px,
             "format": weights.get("format", 0) * fmt,
             "size": weights.get("size", 0) * (f.size or 0) / max_size,
+            "date": weights.get("date", 0) * (1.0 if is_earliest else 0.0),
         }
         notes: list[str] = []
+        if dates_differ and is_earliest:
+            notes.append(f"Earliest date ({d:%b} {d.day}, {d.year})" if d else "Earliest date")
+        if takeout_dated(getattr(f, "exif", None)):
+            notes.append("Date may be when it was uploaded to Google")
         if f.exif_score >= 5:
             notes.append("Rich EXIF metadata")
         elif f.exif_score == 0:

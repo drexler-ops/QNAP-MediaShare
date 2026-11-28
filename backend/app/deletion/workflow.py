@@ -56,7 +56,9 @@ def active_decision(session: Session, group_id: int | None, item_id: int) -> Dec
 def _item_deleting(session: Session, item_id: int) -> bool:
     return (
         session.scalar(
-            select(Decision.id).where(Decision.item_id == item_id, Decision.state.in_(DELETE_STATES)).limit(1)
+            select(Decision.id)
+            .where(Decision.item_id == item_id, Decision.action == "delete", Decision.state.in_(DELETE_STATES))
+            .limit(1)
         )
         is not None
     )
@@ -206,6 +208,13 @@ def approve(session: Session, user: User, decision_ids: list[int]) -> dict[str, 
         item = _item(session, d.item_id)
         _require_owner(user, item)
         now = _now()
+        if d.action == "archive":
+            d.state, d.approved_by, d.approved_at = "archived", user.id, now
+            if item.archived_at is None:
+                item.archived_at, item.archived_by = now, d.marked_by
+            audit(session, user.id, "approve_archive", "item", d.item_id, decision_id=did)
+            done.append(did)
+            continue
         d.state, d.approved_by, d.approved_at = "approved", user.id, now
         moved: list[tuple[File, str]] = []
         try:
@@ -231,7 +240,9 @@ def approve(session: Session, user: User, decision_ids: list[int]) -> dict[str, 
         d.state, d.error = "quarantined", None
         # Other pending delete marks for the same item (from other groups) follow along.
         for other in session.scalars(
-            select(Decision).where(Decision.item_id == d.item_id, Decision.id != d.id, Decision.state == "marked")
+            select(Decision).where(
+                Decision.item_id == d.item_id, Decision.id != d.id, Decision.state == "marked", Decision.action == "delete"
+            )
         ):
             other.state, other.approved_by, other.approved_at = "quarantined", user.id, now
         audit(session, user.id, "approve_quarantine", "item", d.item_id, decision_id=did,
@@ -260,7 +271,7 @@ def reject(session: Session, user: User, decision_ids: list[int]) -> list[int]:
         session.flush()
         if not _item_deleting(session, d.item_id):
             _set_files_status(item, "active")
-        audit(session, user.id, "reject_delete", "item", d.item_id, decision_id=did)
+        audit(session, user.id, "reject_archive" if d.action == "archive" else "reject_delete", "item", d.item_id, decision_id=did)
         if d.group_id:
             g = session.get(DupGroup, d.group_id)
             if g:
@@ -283,12 +294,85 @@ def cancel(session: Session, user: User, decision_ids: list[int]) -> list[int]:
         session.flush()
         if not _item_deleting(session, d.item_id):
             _set_files_status(item, "active")
-        audit(session, user.id, "cancel_delete", "item", d.item_id, decision_id=did)
+        audit(session, user.id, "cancel_archive" if d.action == "archive" else "cancel_delete", "item", d.item_id, decision_id=did)
         if d.group_id:
             g = session.get(DupGroup, d.group_id)
             if g:
                 refresh_group_status(session, g)
         out.append(did)
+    return out
+
+
+# --- delete / archive from the viewer or a selection (no duplicate group) -------------------
+
+
+def request_removal(session: Session, user: User, item_ids: list[int], action: str, note: str | None = None) -> dict:
+    """Delete (to quarantine) or archive (hide) items. Your own and unassigned files happen at once; anyone
+    else's become a request on the owner's Approvals page, labelled with the action and the optional note.
+    Returns {"done": [...], "requested": [...], "skipped": [{"id", "error"}]}."""
+    if action not in ("delete", "archive"):
+        raise WorkflowError(f"invalid action {action!r}")
+    note = (note or "").strip()[:300] or None
+    done: list[int] = []
+    requested: list[int] = []
+    skipped: list[dict] = []
+    for item_id in dict.fromkeys(item_ids):
+        try:
+            item = _item(session, item_id)
+        except WorkflowError as e:
+            skipped.append({"id": item_id, "error": str(e)})
+            continue
+        if not _item_alive(item):
+            skipped.append({"id": item_id, "error": "no longer in the library"})
+            continue
+        if action == "archive" and item.archived_at is not None:
+            skipped.append({"id": item_id, "error": "already archived"})
+            continue
+        pending = session.scalar(
+            select(Decision).where(Decision.item_id == item_id, Decision.state == "marked", Decision.action == action)
+        )
+        if pending or (action == "delete" and _item_deleting(session, item_id)):
+            skipped.append({"id": item_id, "error": "already waiting for approval"})
+            continue
+        d = Decision(group_id=None, item_id=item_id, action=action, state="marked", marked_by=user.id, note=note)
+        session.add(d)
+        if action == "delete":
+            _set_files_status(item, "pending_delete")
+        session.flush()
+        audit(session, user.id, f"request_{action}", "item", item_id, decision_id=d.id, note=note)
+        owner = item_owner_id(item)
+        if owner is None or owner == user.id:
+            r = approve(session, user, [d.id])
+            if r["done"]:
+                done.append(item_id)
+            else:
+                skipped.append({"id": item_id, "error": r["failed"][0]["error"] if r["failed"] else "failed"})
+        else:
+            requested.append(item_id)
+        if action == "delete":
+            for gid in _groups_of_item(session, item_id):
+                g = session.get(DupGroup, gid)
+                if g:
+                    refresh_group_status(session, g)
+    session.flush()
+    return {"done": done, "requested": requested, "skipped": skipped}
+
+
+def unarchive(session: Session, user: User, item_ids: list[int]) -> list[int]:
+    out = []
+    for item_id in item_ids:
+        item = _item(session, item_id)
+        if item.archived_at is None:
+            continue
+        owner = item_owner_id(item)
+        if owner is not None and owner != user.id and item.archived_by != user.id:
+            raise WorkflowError("Only the file's owner (or whoever archived it) can unarchive it.", 403)
+        item.archived_at, item.archived_by = None, None
+        for d in session.scalars(select(Decision).where(Decision.item_id == item_id, Decision.state == "archived")):
+            d.state, d.resolved_by, d.resolved_at = "restored", user.id, _now()
+        audit(session, user.id, "unarchive", "item", item_id)
+        out.append(item_id)
+    session.flush()
     return out
 
 

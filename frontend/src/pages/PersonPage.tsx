@@ -2,8 +2,10 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, faceThumbUrl, post, type Me, type PersonDetail } from "../api";
+import AlbumPicker from "../components/AlbumPicker";
 import { useViewer } from "../components/MediaViewer";
-import { Loading, Modal, Pager, pageCount, Spinner, Thumb, usePageParam, useToast } from "../ui";
+import { RemoveButtons } from "../components/RemoveDialog";
+import { Loading, Modal, Pager, pageCount, Spinner, Thumb, usePageParam, useTileSelection, useToast } from "../ui";
 import { cls } from "../util";
 import { Avatar } from "./People";
 
@@ -36,6 +38,8 @@ export default function PersonPage({ me }: { me: Me }) {
   const [mergeInto, setMergeInto] = useState("");
   const [moveTo, setMoveTo] = useState("");
   const [pickCover, setPickCover] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const photoSel = useTileSelection((q.data?.items ?? []).map((x) => x.id));
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["person", pid] });
@@ -168,14 +172,35 @@ export default function PersonPage({ me }: { me: Me }) {
 
       {tab === "photos" ? (
         <>
+          <div className="row" style={{ marginBottom: 10 }}>
+            <div className="grow" />
+            <button className={cls("btn sm", photoSel.selecting && "primary")} onClick={() => (photoSel.selecting ? photoSel.stop() : photoSel.start())}>
+              {photoSel.selecting ? "Done" : "Select"}
+            </button>
+          </div>
+          {photoSel.selecting && (
+            <div className="card pad row select-bar">
+              <strong>{photoSel.selected.size} selected</strong>
+              <button className="btn sm" onClick={() => photoSel.setSelected(new Set(p.items.map((x) => x.id)))}>Select page</button>
+              <button className="btn sm" disabled={!photoSel.selected.size} onClick={() => photoSel.setSelected(new Set())}>Clear</button>
+              <div className="grow" />
+              <button className="btn sm primary" disabled={!photoSel.selected.size} onClick={() => setPicking(true)}>📚 Add to album</button>
+              <RemoveButtons items={p.items.filter((x) => photoSel.selected.has(x.id))} onDone={photoSel.stop} />
+            </div>
+          )}
           <Pager top page={page} pages={pageCount(p.items_total, PHOTOS)} onPage={setPage} />
           <div className="grid">
             {p.items.map((it, i) => (
-              <div key={it.id} className="tile" onClick={() => openPhoto(i)}>
-                <Thumb file={it.primary} size="100%" live={it.is_live_photo} />
+              <div key={it.id} className={cls("tile", photoSel.selecting && photoSel.selected.has(it.id) && "selected")} {...photoSel.tileProps(i)}
+                onClick={(e) => { if (!photoSel.click(i, e)) openPhoto(i); }}>
+                <div style={{ position: "relative" }}>
+                  <Thumb file={it.primary} size="100%" live={it.is_live_photo} />
+                  {photoSel.selecting && <span className="tile-check">{photoSel.selected.has(it.id) ? "✓" : ""}</span>}
+                </div>
               </div>
             ))}
           </div>
+          {picking && <AlbumPicker itemIds={[...photoSel.selected]} onClose={() => setPicking(false)} onDone={photoSel.stop} />}
           <Pager page={page} pages={pageCount(p.items_total, PHOTOS)} onPage={setPage} />
         </>
       ) : (

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { api, post, type AlbumDetail, type AlbumSummary } from "../api";
-import { Loading, Modal, useToast } from "../ui";
+import { Loading, matchesQuery, Modal, SearchBox, useToast } from "../ui";
 import { date, thumbUrl } from "../util";
 
 export default function Albums() {
@@ -12,6 +12,7 @@ export default function Albums() {
   const q = useQuery({ queryKey: ["albums", "all"], queryFn: () => api<{ albums: AlbumSummary[] }>("/api/albums") });
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
+  const [search, setSearch] = useState("");
   const create = useMutation({
     mutationFn: () => post<AlbumDetail>("/api/albums", { title: title.trim() }),
     onSuccess: (a) => {
@@ -21,8 +22,9 @@ export default function Albums() {
     onError: (e) => toast(String(e instanceof Error ? e.message : e), true),
   });
 
-  const mine = q.data?.albums.filter((a) => a.role === "owner") ?? [];
-  const shared = q.data?.albums.filter((a) => a.role !== "owner") ?? [];
+  const found = (q.data?.albums ?? []).filter((a) => matchesQuery(search, a.title, a.description, a.owner));
+  const mine = found.filter((a) => a.role === "owner");
+  const shared = found.filter((a) => a.role !== "owner");
 
   return (
     <>
@@ -30,6 +32,7 @@ export default function Albums() {
         <h1>Albums</h1>
         <span className="muted">Hand-picked collections. Photos stay where they are; albums just point to them.</span>
         <div className="spacer" />
+        {(q.data?.albums.length ?? 0) > 0 && <SearchBox value={search} onChange={setSearch} placeholder="Search albums" className="page-search" />}
         <button className="btn primary" onClick={() => setCreating(true)}>New album</button>
       </div>
       {q.isLoading ? (
@@ -45,7 +48,8 @@ export default function Albums() {
         </div>
       ) : (
         <>
-          <AlbumGrid albums={mine} />
+          {search && !found.length && <div className="card empty">No albums match "{search}".</div>}
+          {(!search || mine.length > 0) && <AlbumGrid albums={mine} />}
           {shared.length > 0 && (
             <>
               <h2 style={{ marginTop: 28 }}>Shared with me</h2>

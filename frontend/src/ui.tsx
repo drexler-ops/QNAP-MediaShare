@@ -397,14 +397,15 @@ export function Thumb({
   file,
   size = 64,
   big,
-  dim,
+  flag,
   className,
   live,
 }: {
   file: Pick<FileInfo, "id" | "thumb" | "kind" | "duration" | "ext"> | null | undefined;
   size?: number | string;
   big?: boolean;
-  dim?: boolean;
+  /** Status shown as a badge (e.g. "In quarantine"). Images are never dimmed or filtered: that reads as "worse copy". */
+  flag?: string | null;
   className?: string;
   live?: boolean;
 }) {
@@ -412,7 +413,8 @@ export function Thumb({
   const style = typeof size === "number" ? { width: size, height: size } : { width: size };
   if (!file) return <div className="thumb" style={style} />;
   return (
-    <div className={cls("thumb", dim && "dim", className)} style={style}>
+    <div className={cls("thumb", flag && "flagged", className)} style={style}>
+      {flag && <span className="badge thumb-flag">{flag}</span>}
       {file.thumb && !failed ? (
         <img src={thumbUrl(file.id, big ? "l" : "s")} loading="lazy" alt="" onError={() => setFailed(true)} />
       ) : (
@@ -424,6 +426,49 @@ export function Thumb({
           {live && <span className="badge">LIVE</span>}
         </div>
       )}
+    </div>
+  );
+}
+
+/* ---------------- search ---------------- */
+
+const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+/** True when every word of the query appears in one of the texts (case- and accent-insensitive). */
+export function matchesQuery(query: string, ...texts: (string | null | undefined)[]): boolean {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = fold(texts.filter(Boolean).join(" "));
+  return words.every((w) => hay.includes(w));
+}
+
+/** The app's standard search field: magnifier, clear button, Esc clears. */
+export function SearchBox({
+  value,
+  onChange,
+  placeholder = "Search",
+  className,
+  autoFocus,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  className?: string;
+  autoFocus?: boolean;
+}) {
+  return (
+    <div className={cls("searchbox", className)}>
+      <span className="searchbox-icon" aria-hidden="true">⌕</span>
+      <input
+        type="search"
+        value={value}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        autoFocus={autoFocus}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Escape" && value) { e.stopPropagation(); onChange(""); } }}
+      />
+      {value && <button type="button" className="searchbox-clear" onClick={() => onChange("")} aria-label="Clear search">✕</button>}
     </div>
   );
 }
