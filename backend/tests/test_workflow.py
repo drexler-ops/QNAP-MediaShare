@@ -196,3 +196,20 @@ def test_restarting_worker_requeues_only_its_own_jobs(session):
         assert (j.state == "queued") == (w in ("pc-1", "pc-12")), w
     session.refresh(old)
     assert old.state == "queued" and old.worker is None
+
+
+def test_stale_open_groups_are_removed_but_decided_ones_kept(session, users):
+    from app.dedup.grouping import sync_groups
+    from app.settings_store import DEFAULTS
+    alex = users["Alex"]
+    a = make_file(session, "Alex/s1.jpg", alex, b"1")
+    b = make_file(session, "Alex/s2.jpg", alex, b"2")
+    c = make_file(session, "Alex/s3.jpg", alex, b"3")
+    d = make_file(session, "Alex/s4.jpg", alex, b"4")
+    stale = make_group(session, [a, b], type_="reencode")
+    decided = make_group(session, [c, d], type_="reencode")
+    workflow.mark(session, alex, decided.id, [(c.item_id, "keep"), (d.item_id, "keep")])
+    session.commit()
+    stats = sync_groups(session, [], DEFAULTS["keeper_weights"])  # nothing matches any more
+    assert stats["removed"] == 1
+    assert session.get(DupGroup, stale.id) is None and session.get(DupGroup, decided.id) is not None

@@ -407,6 +407,15 @@ def sync_groups(session: Session, clusters: list[Cluster], weights: dict[str, fl
         touched.add(g.id)
         stats["updated"] += 1
 
+    # Open groups nobody has decided anything in, and that no current match supports any more (settings or
+    # rules changed, files were edited), go away. Resolved groups and ones with decisions stay as history.
+    stats["removed"] = 0
+    for g in groups:
+        if g.id in touched or g.status != "open" or g in session.deleted or _active_decision_items(session, g.id):
+            continue
+        session.delete(g)
+        stats["removed"] += 1
+
     session.flush()
     for gid in touched:
         g = session.get(DupGroup, gid)
