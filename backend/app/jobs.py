@@ -4,10 +4,12 @@ from __future__ import annotations
 import logging
 import re
 import traceback
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from .config import config
@@ -179,14 +181,46 @@ def _sha_needed(session: Session) -> list[int]:
     return list(session.scalars(select(File.id).where(*live, File.sha256.is_(None), File.size.in_(dup_sizes))))
 
 
+GROUP_LOCK_KEY = 74_311_002  # pg advisory lock: one duplicate regroup at a time across NAS + helper PCs
+
+
+@contextmanager
+def _exclusive(session: Session, key: int) -> Iterator[None]:
+    """Hold a Postgres advisory lock on a dedicated connection (the job's session commits, which can hand
+    its connection back to the pool). No-op on SQLite (tests, single process)."""
+    engine = session.get_bind()
+    if engine.dialect.name != "postgresql":
+        yield
+        return
+    conn = engine.connect()
+    try:
+        conn.execute(text("select pg_advisory_lock(:k)"), {"k": key})
+        conn.commit()
+        yield
+    finally:
+        try:
+            conn.execute(text("select pg_advisory_unlock(:k)"), {"k": key})
+            conn.commit()
+        finally:
+            conn.close()
+
+
 def handle_group(session: Session, job: Job) -> dict[str, Any]:
     from .dedup.grouping import run_grouping
 
-    need = _sha_needed(session)
-    if need:
-        batches = enqueue_batches(session, need, "sha", SHA_BATCH)
-        return {"deferred_for_sha": len(need), "batches": batches}
-    return run_grouping(session)
+    # Several workers can finish the last processing batches at the same moment and each queue a regroup.
+    # Run them one at a time, and skip this one if a newer regroup is already waiting: it will see everything.
+    with _exclusive(session, GROUP_LOCK_KEY):
+        newer = session.scalar(
+            select(Job.id).where(Job.type == "group", Job.state == "queued", Job.id > job.id).limit(1)
+        )
+        if newer:
+            return {"skipped": f"newer regroup #{newer} is queued"}
+        need = _sha_needed(session)
+        if need:
+            batches = enqueue_batches(session, need, "sha", SHA_BATCH)
+            return {"deferred_for_sha": len(need), "batches": batches}
+        return run_grouping(session)
 
 
 PREVIEW_BATCH = 10

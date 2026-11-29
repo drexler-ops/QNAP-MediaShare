@@ -117,3 +117,15 @@ def test_live_photo_clip_saved_with_jpg_extension(session, users, library):
     still = session.scalar(select(File).where(File.path == "Sam/Iphone XR photos/IMG_2705.HEIC"))
     session.refresh(clip)
     assert clip.role == "live_video" and clip.item_id == still.item_id
+
+
+def test_regroup_skips_when_a_newer_one_is_queued(session):
+    from app.jobs import handle_group
+    from app.models import Job
+
+    older = Job(type="group", payload={}, state="running")
+    newer = Job(type="group", payload={}, state="queued")
+    session.add_all([older, newer])
+    session.flush()
+    assert "skipped" in handle_group(session, older)  # the queued one will see everything
+    assert "skipped" not in handle_group(session, newer)

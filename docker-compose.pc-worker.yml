@@ -23,6 +23,8 @@ services:
       # Unique per helper PC when several run at once (shown in Settings; a restart requeues only its own jobs)
       WORKER_NAME: ${PC_WORKER_NAME:-pc}
       WORKER_CONCURRENCY: ${PC_WORKER_CONCURRENCY:-4}
+      # Must match TZ in the NAS .env: job times are compared across machines (stuck-job recovery).
+      TZ: ${TZ:-UTC}
       SCHEDULER_ENABLED: "false"
       RUN_MIGRATIONS: "false"
       MODELS_ROOT: /models
