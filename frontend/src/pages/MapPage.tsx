@@ -51,12 +51,21 @@ export default function MapPage() {
     if (!m || !points.data) return;
     layer.current?.remove();
     const cluster = L.markerClusterGroup({ chunkedLoading: true, showCoverageOnHover: false, maxClusterRadius: 50 });
-    const markers = points.data.points.map(([fileId, itemId, lat, lon]) =>
-      L.circleMarker([lat, lon], { radius: 6, color: "#fff", weight: 1.5, fillColor: "#4f6bed", fillOpacity: 0.9 }).bindPopup(
-        `<img src="${thumbUrl(fileId)}" data-item="${itemId}" data-file="${fileId}" alt="" /><a href="#" data-item="${itemId}" data-file="${fileId}" onclick="return false">View</a>`,
-      ),
-    );
-    cluster.addLayers(markers as unknown as L.Layer[]);
+    // Tens of thousands of points: draw dots on one canvas (not one SVG element each), one dot per item
+    // (copies share a spot), and build each popup only when it is opened.
+    const renderer = L.canvas({ padding: 0.5 });
+    const seen = new Set<number>();
+    const markers: L.Layer[] = [];
+    for (const [fileId, itemId, lat, lon] of points.data.points) {
+      if (seen.has(itemId)) continue;
+      seen.add(itemId);
+      markers.push(
+        L.circleMarker([lat, lon], { renderer, radius: 6, color: "#fff", weight: 1.5, fillColor: "#4f6bed", fillOpacity: 0.9 }).bindPopup(
+          () => `<img src="${thumbUrl(fileId)}" data-item="${itemId}" data-file="${fileId}" alt="" /><a href="#" data-item="${itemId}" data-file="${fileId}" onclick="return false">View</a>`,
+        ),
+      );
+    }
+    cluster.addLayers(markers);
     cluster.addTo(m);
     layer.current = cluster;
     if (markers.length) m.fitBounds(cluster.getBounds(), { padding: [30, 30], maxZoom: 14 });
@@ -66,7 +75,7 @@ export default function MapPage() {
     <>
       <div className="page-head">
         <h1>Map</h1>
-        <span className="muted">{points.data ? `${points.data.points.length.toLocaleString()} geotagged items` : "Loading…"}</span>
+        <span className="muted">{points.data ? `${new Set(points.data.points.map((p) => p[1])).size.toLocaleString()} geotagged items` : "Loading…"}</span>
       </div>
       <FilterBar value={filters} onChange={setFilters} facets={facets.data} compact />
       <div ref={el} className="map" />

@@ -84,9 +84,11 @@ export function FilterBar({
         <ChipSearch
           people={people.data ?? []}
           chosen={chosen}
-          onPeople={(ids) => set({ people: ids.join(",") })}
           text={compact ? "" : value.q}
-          onText={compact ? undefined : (q) => set({ q })}
+          searchText={!compact}
+          onChange={(patch) =>
+            set({ ...(patch.people && { people: patch.people.join(",") }), ...(!compact && patch.q !== undefined && { q: patch.q }) })
+          }
           placeholder={compact ? "Filter by person…" : "Search names, folders, or people…"}
         />
         {!compact && (
@@ -166,30 +168,36 @@ export function FilterBar({
 function ChipSearch({
   people,
   chosen,
-  onPeople,
   text,
-  onText,
+  searchText,
+  onChange,
   placeholder,
 }: {
   people: Person[];
   chosen: number[];
-  onPeople: (ids: number[]) => void;
   text: string;
-  onText?: (q: string) => void;
+  /** Free text also searches file names and folders (Browse). Off on the map. */
+  searchText: boolean;
+  /** One call per user action: separate calls would each patch the same old filters and undo one another. */
+  onChange: (patch: { people?: number[]; q?: string }) => void;
   placeholder: string;
 }) {
   // Typing updates the suggestion list immediately; the file-name search is applied after a short pause.
+  const onPeople = (ids: number[]) => onChange({ people: ids });
+  const onText = searchText ? (q: string) => onChange({ q }) : undefined;
   const [draft, setDraft] = useState(text);
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const listId = useId();
   useEffect(() => setDraft(text), [text]);
+  const latest = useRef(onChange);
+  latest.current = onChange;
   useEffect(() => {
-    if (!onText || draft === text) return;
-    const t = window.setTimeout(() => onText(draft), 300);
+    if (!searchText || draft === text) return;
+    const t = window.setTimeout(() => latest.current({ q: draft }), 300);
     return () => window.clearTimeout(t);
-  }, [draft, text, onText]);
+  }, [draft, text, searchText]);
 
   const suggestions = useMemo(
     () => (draft.trim() ? people.filter((p) => !chosen.includes(p.id) && matchesQuery(draft, p.name)).slice(0, 8) : []),
@@ -198,9 +206,8 @@ function ChipSearch({
   const showList = open && suggestions.length > 0;
   const name = (id: number) => people.find((p) => p.id === id)?.name ?? "?";
   const add = (p: Person) => {
-    onPeople([...chosen, p.id]);
+    onChange({ people: [...chosen, p.id], q: "" });
     setDraft("");
-    onText?.("");
     setHi(0);
     input.current?.focus();
   };
@@ -237,7 +244,7 @@ function ChipSearch({
         }}
       />
       {(draft || chosen.length > 0) && (
-        <button type="button" className="searchbox-clear" onClick={(e) => { e.stopPropagation(); setDraft(""); onText?.(""); onPeople([]); }} aria-label="Clear search">✕</button>
+        <button type="button" className="searchbox-clear" onClick={(e) => { e.stopPropagation(); setDraft(""); onChange({ people: [], q: "" }); }} aria-label="Clear search">✕</button>
       )}
       {showList && (
         <div className="fsuggest" id={listId} role="listbox">
