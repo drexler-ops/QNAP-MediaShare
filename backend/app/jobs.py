@@ -39,10 +39,20 @@ def enqueue(
     return job
 
 
+# Whole-library jobs: only one of each type runs at a time. A second copy would redo the same work and
+# hold a worker slot (on any machine) waiting for the first. A "running" copy older than ONE_AT_A_TIME_STALE
+# (its worker probably died) stops blocking.
+ONE_AT_A_TIME = ("group", "face_group")
+ONE_AT_A_TIME_STALE = timedelta(hours=2)
+
+
 def claim(session: Session, worker: str) -> Job | None:
+    busy = select(Job.type).where(
+        Job.state == "running", Job.type.in_(ONE_AT_A_TIME), Job.started_at > datetime.now() - ONE_AT_A_TIME_STALE
+    )
     job = session.scalar(
         select(Job)
-        .where(Job.state == "queued")
+        .where(Job.state == "queued", Job.type.not_in(busy))
         .order_by(Job.priority.desc(), Job.id)
         .limit(1)
         .with_for_update(skip_locked=True)
@@ -171,7 +181,12 @@ def maybe_enqueue_face_group(session: Session, exclude_job_id: int | None = None
 def handle_face_group(session: Session, job: Job) -> dict[str, Any]:
     from .faces.grouping import run_face_grouping
 
-    return run_face_grouping(session)
+    # Same as duplicate regroups: one at a time, and a newer queued one supersedes this one.
+    with _exclusive(session, FACE_GROUP_LOCK_KEY):
+        newer = _newer_queued(session, job)
+        if newer:
+            return {"skipped": f"newer face regroup #{newer} is queued"}
+        return run_face_grouping(session)
 
 
 def _sha_needed(session: Session) -> list[int]:
@@ -182,6 +197,11 @@ def _sha_needed(session: Session) -> list[int]:
 
 
 GROUP_LOCK_KEY = 74_311_002  # pg advisory lock: one duplicate regroup at a time across NAS + helper PCs
+FACE_GROUP_LOCK_KEY = 74_311_003  # same for face regroups (74_311_001 is the short faces write lock)
+
+
+def _newer_queued(session: Session, job: Job) -> int | None:
+    return session.scalar(select(Job.id).where(Job.type == job.type, Job.state == "queued", Job.id > job.id).limit(1))
 
 
 @contextmanager
@@ -211,9 +231,7 @@ def handle_group(session: Session, job: Job) -> dict[str, Any]:
     # Several workers can finish the last processing batches at the same moment and each queue a regroup.
     # Run them one at a time, and skip this one if a newer regroup is already waiting: it will see everything.
     with _exclusive(session, GROUP_LOCK_KEY):
-        newer = session.scalar(
-            select(Job.id).where(Job.type == "group", Job.state == "queued", Job.id > job.id).limit(1)
-        )
+        newer = _newer_queued(session, job)
         if newer:
             return {"skipped": f"newer regroup #{newer} is queued"}
         need = _sha_needed(session)

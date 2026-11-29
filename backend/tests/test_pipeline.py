@@ -129,3 +129,34 @@ def test_regroup_skips_when_a_newer_one_is_queued(session):
     session.flush()
     assert "skipped" in handle_group(session, older)  # the queued one will see everything
     assert "skipped" not in handle_group(session, newer)
+
+
+def test_face_regroup_skips_when_a_newer_one_is_queued(session):
+    from app.jobs import handle_face_group
+    from app.models import Job
+
+    older = Job(type="face_group", payload={}, state="running")
+    newer = Job(type="face_group", payload={}, state="queued")
+    session.add_all([older, newer])
+    session.flush()
+    assert "skipped" in handle_face_group(session, older)
+
+
+def test_claim_runs_one_regroup_of_a_kind_at_a_time(session):
+    from datetime import datetime, timedelta
+
+    from app.jobs import claim
+    from app.models import Job
+
+    running = Job(type="face_group", payload={}, state="running", started_at=datetime.now())
+    waiting = Job(type="face_group", payload={}, state="queued", priority=5)
+    other = Job(type="faces", payload={"ids": []}, state="queued", priority=-1)
+    session.add_all([running, waiting, other])
+    session.commit()
+    # The higher-priority regroup waits; the worker takes other work instead of idling behind a lock.
+    assert claim(session, "w-1").id == other.id
+    assert claim(session, "w-2") is None
+    # A regroup "running" for hours (its worker died) no longer holds the next one back.
+    running.started_at = datetime.now() - timedelta(hours=3)
+    session.commit()
+    assert claim(session, "w-3").id == waiting.id
