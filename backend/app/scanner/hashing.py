@@ -71,6 +71,32 @@ def dhash(img: Image.Image) -> str:
     return _bits_to_hex(px[:, 1:] > px[:, :-1])
 
 
+_ORIENTATION = {
+    2: (Image.Transpose.FLIP_LEFT_RIGHT,),
+    3: (Image.Transpose.ROTATE_180,),
+    4: (Image.Transpose.FLIP_TOP_BOTTOM,),
+    5: (Image.Transpose.TRANSPOSE,),
+    6: (Image.Transpose.ROTATE_270,),
+    7: (Image.Transpose.TRANSVERSE,),
+    8: (Image.Transpose.ROTATE_90,),
+}
+
+
+def upright(img: Image.Image) -> Image.Image:
+    """Apply the EXIF orientation. Pillow's exif_transpose re-encodes the EXIF block and fails on some
+    cameras' malformed tags (e.g. a rational with a zero denominator), so fall back to rotating by hand."""
+    try:
+        return ImageOps.exif_transpose(img)
+    except Exception:
+        try:
+            orientation = img.getexif().get(0x0112)
+        except Exception:
+            orientation = None
+        for op in _ORIENTATION.get(orientation, ()):
+            img = img.transpose(op)
+        return img
+
+
 def open_image_bytes(data: bytes, ext: str, path: str | None = None) -> Image.Image:
     """Decode an image (incl. HEIC) with EXIF orientation applied. RAW files use their embedded preview."""
     try:
@@ -86,7 +112,7 @@ def open_image_bytes(data: bytes, ext: str, path: str | None = None) -> Image.Im
                 raise
         else:
             raise
-    img = ImageOps.exif_transpose(img)
+    img = upright(img)
     if img.mode not in ("RGB", "L"):
         img = img.convert("RGB")
     return img

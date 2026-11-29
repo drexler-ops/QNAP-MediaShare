@@ -45,3 +45,22 @@ def test_exif_orientation_applied():
     img.save(buf, "JPEG", exif=exif)
     opened = open_image_bytes(buf.getvalue(), "jpg")
     assert opened.size == (600, 800)
+
+
+def _exif_with_zero_denominator(orientation: int) -> bytes:
+    """EXIF (little-endian TIFF) holding Orientation plus an XResolution rational of 72/0, as some cameras write."""
+    import struct
+
+    entries = [
+        struct.pack("<HHII", 0x0112, 3, 1, orientation),  # SHORT, value inline
+        struct.pack("<HHII", 0x011A, 5, 1, 8 + 2 + 2 * 12 + 4),  # RATIONAL, points past the IFD
+    ]
+    ifd = struct.pack("<H", len(entries)) + b"".join(entries) + struct.pack("<I", 0)
+    return b"Exif\x00\x00" + b"II*\x00" + struct.pack("<I", 8) + ifd + struct.pack("<II", 72, 0)
+
+
+def test_orientation_with_malformed_exif_rational():
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 20), (200, 30, 30)).save(buf, "JPEG", exif=_exif_with_zero_denominator(6))
+    img = open_image_bytes(buf.getvalue(), "jpg")
+    assert img.size == (20, 40)  # rotated upright instead of failing with "division by zero"
