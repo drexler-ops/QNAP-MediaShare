@@ -1,6 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useNavigationType, useSearchParams } from "react-router-dom";
 import { api, DEFAULT_CONFIG, type AppConfig, type FileInfo } from "./api";
 import { cls, duration, thumbUrl } from "./util";
 
@@ -241,26 +241,147 @@ export function useTileSelection<K>(keys: K[], opts: { enabled?: boolean; mouseD
   return { selecting, selected, setSelected, start, stop, tileProps, click };
 }
 
-/* ---------------- pagination ---------------- */
+/* ---------------- list state kept in the address ---------------- */
 
-/** Current page from the URL (?page=2), so Back and refresh keep your place. Page 1 = no parameter. */
-export function usePageParam(key = "page"): [number, (n: number) => void] {
-  const [params, setParams] = useSearchParams();
-  const page = Math.max(1, Math.floor(Number(params.get(key))) || 1);
-  const set = useCallback(
-    (n: number) =>
+// Page, filters and search live in the URL (?page=3&status=open), so Back, reload and a shared link all
+// return to the same place. Changes replace the current history entry rather than adding one.
+// Each change starts from the address as it is now (not as of the last render), so two changes made in
+// the same click (say a new filter and "back to page 1") both stick.
+function useWriteParams() {
+  const [, setParams] = useSearchParams();
+  return useCallback(
+    (patch: Record<string, string | null>) =>
       setParams(
-        (cur) => {
-          const next = new URLSearchParams(cur);
-          if (n <= 1) next.delete(key);
-          else next.set(key, String(n));
+        () => {
+          const next = new URLSearchParams(window.location.search);
+          for (const [k, v] of Object.entries(patch)) {
+            if (v === null || v === "") next.delete(k);
+            else next.set(k, v);
+          }
           return next;
         },
         { replace: true },
       ),
-    [key, setParams],
+    [setParams],
   );
+}
+
+/** One text value from the URL; the fallback (usually "") means "no parameter". */
+export function useParam(key: string, fallback = ""): [string, (v: string) => void] {
+  const [params] = useSearchParams();
+  const write = useWriteParams();
+  const value = params.get(key) ?? fallback;
+  const set = useCallback((v: string) => write({ [key]: v === fallback ? null : v }), [write, key, fallback]);
+  return [value, set];
+}
+
+/** A whole set of filters from the URL. Keys left at their default are not written. */
+export function useParamObject<T extends Record<string, string>>(defaults: T): [T, (v: T) => void] {
+  const [params] = useSearchParams();
+  const write = useWriteParams();
+  const search = params.toString();
+  const value = useMemo(() => {
+    const out = { ...defaults };
+    for (const k of Object.keys(defaults) as (keyof T & string)[]) {
+      const v = params.get(k);
+      if (v !== null) (out as Record<string, string>)[k] = v;
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, defaults]);
+  const set = useCallback(
+    (v: T) => write(Object.fromEntries(Object.keys(defaults).map((k) => [k, v[k] === defaults[k] ? null : v[k]]))),
+    [write, defaults],
+  );
+  return [value, set];
+}
+
+/** Current page from the URL (?page=2). Page 1 = no parameter. */
+export function usePageParam(key = "page"): [number, (n: number) => void] {
+  const [params] = useSearchParams();
+  const write = useWriteParams();
+  const page = Math.max(1, Math.floor(Number(params.get(key))) || 1);
+  const set = useCallback((n: number) => write({ [key]: n <= 1 ? null : String(n) }), [key, write]);
   return [page, set];
+}
+
+/**
+ * Remembers how far down each page you had scrolled. Going Back (or Forward) to a page returns there,
+ * waiting for the list to load if needed; opening a new page starts at the top.
+ */
+export function ScrollMemory() {
+  const loc = useLocation();
+  const nav = useNavigationType();
+  useEffect(() => {
+    try {
+      window.history.scrollRestoration = "manual";
+    } catch {
+      /* not supported */
+    }
+  }, []);
+  // Save as you scroll (the last value is written when you leave, before the next page can change it).
+  useEffect(() => {
+    const key = `scroll:${loc.key}`;
+    let last = window.scrollY;
+    let t = 0;
+    const write = () => {
+      try {
+        sessionStorage.setItem(key, String(Math.round(last)));
+      } catch {
+        /* storage unavailable */
+      }
+    };
+    const onScroll = () => {
+      last = window.scrollY;
+      window.clearTimeout(t);
+      t = window.setTimeout(write, 150);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.clearTimeout(t);
+      write();
+    };
+  }, [loc.key]);
+  // Restore on Back/Forward; top of page on a new page. Replacing within a page (page/filter changes) leaves
+  // scroll alone; a replace that opens another page (a link out of the photo viewer) starts at the top.
+  const path = useRef(loc.pathname);
+  useEffect(() => {
+    const samePage = path.current === loc.pathname;
+    path.current = loc.pathname;
+    if (nav === "PUSH" || (nav === "REPLACE" && !samePage)) {
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (nav !== "POP") return;
+    let target = 0;
+    try {
+      target = Number(sessionStorage.getItem(`scroll:${loc.key}`)) || 0;
+    } catch {
+      /* storage unavailable */
+    }
+    if (target <= 0) return;
+    let frame = 0;
+    const until = performance.now() + 4000;
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("wheel", stop);
+      window.removeEventListener("touchstart", stop);
+      window.removeEventListener("keydown", stop);
+    };
+    // The list may still be loading: keep trying until the page is tall enough, you scroll yourself, or 4 s pass.
+    const tick = () => {
+      window.scrollTo(0, target);
+      if (Math.abs(window.scrollY - target) <= 2 || performance.now() > until) return stop();
+      frame = requestAnimationFrame(tick);
+    };
+    window.addEventListener("wheel", stop, { passive: true });
+    window.addEventListener("touchstart", stop, { passive: true });
+    window.addEventListener("keydown", stop);
+    tick();
+    return stop;
+  }, [loc.key, nav]);
+  return null;
 }
 
 export const pageCount = (total: number, size: number) => Math.max(1, Math.ceil(total / size));

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { api, post, qs, type Facets, type GroupCard, type GroupType, type Summary } from "../api";
-import { Confirm, Loading, Thumb, useToast } from "../ui";
+import { Confirm, Loading, Thumb, usePageParam, useParam, useToast } from "../ui";
 import { bytes, cls, STATUS_LABEL, TYPE_HINT, TYPE_LABEL } from "../util";
 
 const TYPES: GroupType[] = ["exact", "reencode", "video", "burst"];
@@ -25,10 +25,11 @@ export default function Overview() {
   const qc = useQueryClient();
   const toast = useToast();
   const navigate = useNavigate();
-  const [type, setType] = useState<GroupType | "">("");
-  const [status, setStatus] = useState("open");
-  const [owner, setOwner] = useState("");
-  const [page, setPage] = useState(1);
+  const [typeParam, setType] = useParam("type");
+  const type = typeParam as GroupType | "";
+  const [status, setStatus] = useParam("status", "open");
+  const [owner, setOwner] = useParam("owner");
+  const [page, setPage] = usePageParam();
   const [bulkOpen, setBulkOpen] = useState(false);
 
   const summary = useQuery({ queryKey: ["summary"], queryFn: () => api<Summary>("/api/groups/summary"), refetchInterval: 15_000 });

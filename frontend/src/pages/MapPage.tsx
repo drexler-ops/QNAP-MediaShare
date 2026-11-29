@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import L from "leaflet";
 import "leaflet.markercluster";
@@ -8,8 +8,10 @@ import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 import { api, qs, type Facets } from "../api";
 import { useViewer } from "../components/MediaViewer";
 import { thumbUrl } from "../util";
-import { useAppConfig } from "../ui";
+import { useAppConfig, useParamObject } from "../ui";
 import { EMPTY_FILTERS, FilterBar, type BrowseFilters } from "../components/FilterBar";
+
+const MAP_FILTERS: BrowseFilters = { ...EMPTY_FILTERS, sort: "" };
 
 export default function MapPage() {
   const el = useRef<HTMLDivElement>(null);
@@ -17,7 +19,7 @@ export default function MapPage() {
   const layer = useRef<L.MarkerClusterGroup | null>(null);
   const viewer = useViewer();
   const cfg = useAppConfig();
-  const [filters, setFilters] = useState<BrowseFilters>({ ...EMPTY_FILTERS, sort: "" });
+  const [filters, setFilters] = useParamObject<BrowseFilters>(MAP_FILTERS);
   const facets = useQuery({ queryKey: ["facets"], queryFn: () => api<Facets>("/api/facets") });
   const points = useQuery({
     queryKey: ["map", filters.owner, filters.kind, filters.camera, filters.date_from, filters.date_to, filters.people],

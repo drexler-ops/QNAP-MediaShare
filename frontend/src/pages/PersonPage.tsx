@@ -6,7 +6,7 @@ import AlbumPicker from "../components/AlbumPicker";
 import { useViewer } from "../components/MediaViewer";
 import { AdjustTimeButton } from "../components/AdjustTimeDialog";
 import { RemoveButtons } from "../components/RemoveDialog";
-import { Loading, Modal, Pager, pageCount, Spinner, Thumb, usePageParam, useTileSelection, useToast } from "../ui";
+import { Loading, Modal, Pager, pageCount, Spinner, Thumb, usePageParam, useParam, useTileSelection, useToast } from "../ui";
 import { cls } from "../util";
 import { Avatar } from "./People";
 
@@ -32,7 +32,9 @@ export default function PersonPage({ me }: { me: Me }) {
     refetchInterval: (query) => (query.state.data?.regrouping ? 3000 : false), // counts catch up after a change
   });
   const names = useQuery({ queryKey: ["people-names"], queryFn: () => api<{ id: number; name: string }[]>("/api/people/names") });
-  const [tab, setTab] = useState<"photos" | "faces">("photos");
+  const [tabParam, setTabParam] = useParam("tab", "photos");
+  const tab = tabParam as "photos" | "faces";
+  const setTab = (t: "photos" | "faces") => setTabParam(t);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState("");
   const [selected, setSelected] = useState<Set<number>>(new Set());

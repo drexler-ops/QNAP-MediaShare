@@ -8,7 +8,7 @@ import { api, type Facets } from "../api";
 import { matchesQuery } from "../ui";
 import { cls, date } from "../util";
 
-export interface BrowseFilters {
+export type BrowseFilters = {
   owner: string;
   kind: string;
   has_exif: string;

@@ -7,7 +7,7 @@ import { useViewer } from "../components/MediaViewer";
 import AlbumPicker from "../components/AlbumPicker";
 import { AdjustTimeButton } from "../components/AdjustTimeDialog";
 import { RemoveButtons } from "../components/RemoveDialog";
-import { Loading, Pager, Thumb, usePageParam, useTileSelection } from "../ui";
+import { Loading, Pager, Thumb, usePageParam, useParamObject, useTileSelection } from "../ui";
 import { date, DATE_FLAG_LABEL, DATE_FLAG_SHORT, STATUS_LABEL } from "../util";
 
 const PAGE_SIZE = 60;
@@ -17,7 +17,7 @@ const fetchPage = (filters: BrowseFilters, page: number) =>
 const toEntry = (x: ItemInfo) => ({ item: x.id, file: x.primary.id });
 
 export default function Browse() {
-  const [filters, setFilters] = useState<BrowseFilters>(EMPTY_FILTERS);
+  const [filters, setFilters] = useParamObject<BrowseFilters>(EMPTY_FILTERS);
   const [page, setPage] = usePageParam();
   const qc = useQueryClient();
   const viewer = useViewer();

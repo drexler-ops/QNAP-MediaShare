@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { api, post, type AlbumDetail, type AlbumSummary } from "../api";
-import { Loading, matchesQuery, Modal, SearchBox, useToast } from "../ui";
+import { Loading, matchesQuery, Modal, SearchBox, useParam, useToast } from "../ui";
 import { date, thumbUrl } from "../util";
 
 export default function Albums() {
@@ -12,7 +12,7 @@ export default function Albums() {
   const q = useQuery({ queryKey: ["albums", "all"], queryFn: () => api<{ albums: AlbumSummary[] }>("/api/albums") });
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useParam("q");
   const create = useMutation({
     mutationFn: () => post<AlbumDetail>("/api/albums", { title: title.trim() }),
     onSuccess: (a) => {

@@ -1,7 +1,6 @@
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, qs, type Facets } from "../api";
-import { Loading } from "../ui";
+import { Loading, usePageParam, useParam } from "../ui";
 import { date } from "../util";
 
 interface AuditRow {
@@ -37,9 +36,9 @@ function summarize(d: Record<string, unknown> | null): string {
 }
 
 export default function Audit() {
-  const [user, setUser] = useState("");
-  const [action, setAction] = useState("");
-  const [page, setPage] = useState(1);
+  const [user, setUser] = useParam("user");
+  const [action, setAction] = useParam("action");
+  const [page, setPage] = usePageParam();
   const facets = useQuery({ queryKey: ["facets"], queryFn: () => api<Facets>("/api/facets") });
   const q = useQuery({
     queryKey: ["audit", user, action, page],

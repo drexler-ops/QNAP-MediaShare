@@ -96,7 +96,8 @@ export function ViewerProvider({ children }: { children: ReactNode }) {
   }, [state]);
 
   const offset = state?.opts.paging ? (state.first - 1) * state.opts.paging.pageSize : 0;
-  const close = useCallback(() => {
+  const finish = useCallback(() => {
+    window.clearTimeout(closeTimer.current);
     setState((s) => {
       if (s) {
         const off = s.opts.paging ? (s.first - 1) * s.opts.paging.pageSize : 0;
@@ -106,6 +107,44 @@ export function ViewerProvider({ children }: { children: ReactNode }) {
       return null;
     });
   }, []);
+
+  // Back button (mouse, browser, phone swipe) closes the viewer: opening it adds a history entry for the same
+  // address, and Back removes it. Closing it yourself (Esc, ✕) also goes back one step, so the entry never
+  // lingers; the list's own page/scroll changes happen only after that step, on the list's entry.
+  const ownEntry = useRef(false);
+  const closeTimer = useRef(0);
+  useEffect(() => {
+    if (!state || ownEntry.current) return;
+    try {
+      window.history.pushState({ ...(window.history.state ?? {}), viewer: true }, "");
+      ownEntry.current = true;
+    } catch {
+      /* history unavailable: the viewer still closes with Esc / ✕ */
+    }
+  }, [state]);
+  useEffect(() => {
+    const onPop = () => {
+      if (ownEntry.current && !window.history.state?.viewer) {
+        ownEntry.current = false;
+        finish();
+      }
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [finish]);
+  const close = useCallback(() => {
+    if (!ownEntry.current) return finish();
+    window.history.back(); // onPop finishes closing
+    closeTimer.current = window.setTimeout(() => {
+      ownEntry.current = false;
+      finish();
+    }, 400); // in case the browser never reports the step back
+  }, [finish]);
+  /** Following a link out of the viewer: the new page takes the viewer's history entry (links use replace). */
+  const leave = useCallback(() => {
+    ownEntry.current = false;
+    finish();
+  }, [finish]);
   return (
     <ViewerCtx.Provider value={value}>
       {children}
@@ -119,6 +158,7 @@ export function ViewerProvider({ children }: { children: ReactNode }) {
             publicMode={!!state.opts.publicMode}
             onIndex={(index) => setState((s) => (s ? { ...s, index } : s))}
             onClose={close}
+            onLeave={leave}
           />
         </MediaUrlsContext.Provider>
       )}
@@ -158,6 +198,7 @@ function MediaViewer({
   publicMode,
   onIndex,
   onClose,
+  onLeave,
 }: {
   entries: ViewerEntry[];
   index: number;
@@ -167,6 +208,8 @@ function MediaViewer({
   publicMode: boolean;
   onIndex: (i: number) => void;
   onClose: () => void;
+  /** Close because a link inside the viewer is opening another page. */
+  onLeave: () => void;
 }) {
   const qc = useQueryClient();
   const urls = useMediaUrls();
@@ -590,7 +633,7 @@ function MediaViewer({
         {tagging && it && <FaceTagger face={tagging} itemId={it.id} onDone={() => setTagging(null)} />}
       </div>
 
-      {showInfo && <InfoPanel it={it} faces={facesQ.data} onClose={onClose} publicMode={publicMode} />}
+      {showInfo && <InfoPanel it={it} faces={facesQ.data} onClose={onLeave} publicMode={publicMode} />}
 
       {stripOn && <Filmstrip entries={entries} index={index} onIndex={onIndex} onHide={touch ? () => setStrip(false) : undefined} />}
       {touch && many && !stripOn && (
@@ -984,7 +1027,7 @@ function InfoPanel({
         <div className="row" style={{ marginBottom: 12 }}>
           <span className="muted small">People:</span>
           {people.map(([pid, name]) => (
-            <Link key={pid} to={`/people/${pid}`} className="badge accent" onClick={onClose}>{name}</Link>
+            <Link key={pid} to={`/people/${pid}`} replace className="badge accent" onClick={onClose}>{name}</Link>
           ))}
           {unknown > 0 && <span className="badge">{unknown} unnamed</span>}
         </div>
@@ -1016,7 +1059,7 @@ function InfoPanel({
         <div className="row" style={{ marginTop: 12 }}>
           <span className="muted small">Duplicate groups:</span>
           {it.group_ids.map((g) => (
-            <Link key={g} to={`/review?group=${g}&status=all`} className="badge accent" onClick={onClose}>
+            <Link key={g} to={`/review?group=${g}&status=all`} replace className="badge accent" onClick={onClose}>
               #{g}
             </Link>
           ))}
@@ -1050,7 +1093,7 @@ function ItemAlbums({ itemId, onClose }: { itemId: number; onClose: () => void }
     <div className="row" style={{ marginTop: 12 }}>
       <span className="muted small">In albums:</span>
       {q.data.albums.map((a) => (
-        <Link key={a.id} to={`/albums/${a.id}`} className="badge accent" onClick={onClose}>
+        <Link key={a.id} to={`/albums/${a.id}`} replace className="badge accent" onClick={onClose}>
           {a.title}
         </Link>
       ))}

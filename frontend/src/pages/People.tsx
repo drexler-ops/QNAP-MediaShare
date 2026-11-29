@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, faceThumbUrl, type PeopleList, type PersonSummary } from "../api";
-import { Loading, matchesQuery, Pager, pageCount, SearchBox, Spinner, usePageParam, useToast } from "../ui";
+import { Loading, matchesQuery, Pager, pageCount, SearchBox, Spinner, usePageParam, useParam, useToast } from "../ui";
 import { cls } from "../util";
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -12,8 +12,10 @@ const GROUPS = 60;
 export default function People() {
   const qc = useQueryClient();
   const toast = useToast();
-  const [showHidden, setShowHidden] = useState(false);
-  const [search, setSearch] = useState("");
+  const [hiddenParam, setHiddenParam] = useParam("hidden");
+  const showHidden = hiddenParam === "1";
+  const setShowHidden = (v: boolean) => setHiddenParam(v ? "1" : "");
+  const [search, setSearch] = useParam("q");
   const [page, setPage] = usePageParam();
   const q = useQuery({
     queryKey: ["people", showHidden, page],
