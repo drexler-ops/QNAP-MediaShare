@@ -906,3 +906,6 @@ a.person-card:hover { border-color: var(--accent); text-decoration: none; }
 }
 
 .vbtn-danger:hover { background: var(--delete) !important; color: #fff; }
+/* Map: photo-count bubbles (pages/MapPage.tsx) */
+.map-bubble { display: grid; place-items: center; border-radius: 50%; background: rgba(79, 107, 237, 0.88); color: #fff;
+  font: 600 12px/1 system-ui, sans-serif; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); cursor: pointer; }
