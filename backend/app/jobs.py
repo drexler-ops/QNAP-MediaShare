@@ -170,7 +170,10 @@ def handle_faces(session: Session, job: Job) -> dict[str, Any]:
 
 
 def maybe_enqueue_face_group(session: Session, exclude_job_id: int | None = None) -> bool:
-    q = select(func.count(Job.id)).where(Job.type == "faces", Job.state.in_(("queued", "running")))
+    # Wait only for batches still queued. Batches finishing at the same moment each queue the regroup
+    # themselves (counting running ones meant each saw the other and neither did); duplicates collapse
+    # because regroups run one at a time and a queued newer one supersedes.
+    q = select(func.count(Job.id)).where(Job.type == "faces", Job.state == "queued")
     if exclude_job_id is not None:
         q = q.where(Job.id != exclude_job_id)
     if session.scalar(q):

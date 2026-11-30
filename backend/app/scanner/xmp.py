@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 MARK = "Apple Photos"  # key in File.exif: the sidecar was applied (and what it changed)
 TAGS = [
     "-XMP:DateTimeOriginal", "-XMP:DateCreated", "-XMP:CreateDate",
-    "-XMP:GPSLatitude", "-XMP:GPSLongitude",
+    "-XMP:GPSLatitude", "-XMP:GPSLongitude", "-XMP:GPSLatitudeRef", "-XMP:GPSLongitudeRef",
     "-XMP:Title", "-XMP:Description", "-XMP:Subject",
 ]
 # Wall-clock date and time, any timezone offset ignored (dates in this app are local, like EXIF).
@@ -80,6 +80,12 @@ def parse_xmp(tags: dict[str, Any]) -> dict[str, Any]:
     gps = None
     try:
         lat, lon = float(tags["GPSLatitude"]), float(tags["GPSLongitude"])
+        # Apple Photos writes the number unsigned with the hemisphere in a separate Ref tag (73.57 + "W").
+        # Standard XMP puts it in the value ("73,34.5W"), which exiftool already returns signed.
+        if str(tags.get("GPSLatitudeRef", "")).strip().upper().startswith("S"):
+            lat = -abs(lat)
+        if str(tags.get("GPSLongitudeRef", "")).strip().upper().startswith("W"):
+            lon = -abs(lon)
         if not (lat == 0 and lon == 0) and abs(lat) <= 90 and abs(lon) <= 180:
             gps = (lat, lon)
     except (KeyError, TypeError, ValueError):

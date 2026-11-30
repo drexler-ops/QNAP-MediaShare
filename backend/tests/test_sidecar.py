@@ -206,3 +206,38 @@ def test_processing_and_scan_backfill_use_xmp(session, users):
     g = session.scalar(select(File).where(File.path.like("%Scan 02.jpg")))
     assert g.taken_at == datetime(1966, 12, 25, 9, 0)
     assert backfill(session)["xmp_read"] == 0
+
+
+# Apple Photos' own export writes the coordinate unsigned and the hemisphere as a separate Ref tag.
+APPLE_SPLIT_GPS = APPLE_XMP.replace(
+    "<exif:GPSLatitude>41,52.8N</exif:GPSLatitude>\n   <exif:GPSLongitude>87,37.8W</exif:GPSLongitude>",
+    "<exif:GPSLatitude>33.8688</exif:GPSLatitude>\n   <exif:GPSLatitudeRef>S</exif:GPSLatitudeRef>\n"
+    "   <exif:GPSLongitude>73.5756833</exif:GPSLongitude>\n   <exif:GPSLongitudeRef>W</exif:GPSLongitudeRef>",
+)
+
+
+def test_xmp_gps_hemisphere_from_separate_ref_tags():
+    from app.scanner.xmp import parse_xmp
+
+    west = parse_xmp({"GPSLatitude": 41.0627, "GPSLongitude": 73.5757, "GPSLatitudeRef": "N", "GPSLongitudeRef": "W"})
+    assert west["gps"] == (41.0627, -73.5757)  # Connecticut, not Kyrgyzstan
+    south = parse_xmp({"GPSLatitude": 33.87, "GPSLongitude": 151.21, "GPSLatitudeRef": "S", "GPSLongitudeRef": "E"})
+    assert south["gps"] == (-33.87, 151.21)
+    # Already signed (standard XMP form): a matching Ref must not flip it back.
+    signed = parse_xmp({"GPSLatitude": 41.88, "GPSLongitude": -87.63, "GPSLongitudeRef": "W"})
+    assert signed["gps"] == (41.88, -87.63)
+
+
+@pytest.mark.skipif(not shutil.which("exiftool"), reason="needs exiftool")
+def test_reads_apple_split_gps_sidecar_with_exiftool(tmp_path):
+    from app.scanner.xmp import read_xmp_batch
+
+    p = tmp_path / "IMG_1.xmp"
+    p.write_text(APPLE_SPLIT_GPS.replace("{date}", "2019-01-13T10:00:00"), encoding="utf-8")
+    standard = tmp_path / "IMG_2.xmp"
+    standard.write_text(APPLE_XMP.replace("{date}", "2019-01-13T10:00:00"), encoding="utf-8")
+    got = read_xmp_batch([str(p), str(standard)])
+    lat, lon = got[str(p)]["gps"]
+    assert round(lat, 4) == -33.8688 and round(lon, 4) == -73.5757
+    lat, lon = got[str(standard)]["gps"]
+    assert round(lat, 2) == 41.88 and round(lon, 2) == -87.63

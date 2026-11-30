@@ -160,3 +160,21 @@ def test_claim_runs_one_regroup_of_a_kind_at_a_time(session):
     running.started_at = datetime.now() - timedelta(hours=3)
     session.commit()
     assert claim(session, "w-3").id == waiting.id
+
+
+def test_last_face_batches_finishing_together_still_queue_a_regroup(session):
+    from app.jobs import maybe_enqueue_face_group
+    from app.models import Job
+
+    a = Job(type="faces", payload={"ids": []}, state="running")
+    b = Job(type="faces", payload={"ids": []}, state="running")
+    session.add_all([a, b])
+    session.flush()
+    # a finishes while b is still running (and vice versa): one of them must queue the regroup.
+    assert maybe_enqueue_face_group(session, exclude_job_id=a.id)
+    assert session.scalar(select(Job.id).where(Job.type == "face_group", Job.state == "queued"))
+    # Not while more detection batches are still waiting.
+    session.add(Job(type="faces", payload={"ids": []}, state="queued"))
+    session.query(Job).filter(Job.type == "face_group").delete()
+    session.flush()
+    assert not maybe_enqueue_face_group(session, exclude_job_id=b.id)
